@@ -16,9 +16,9 @@ defmodule Board do
   match _, do: send_resp(conn, 404, "Not Found")
 
   # The pages have no script and no style in the HTML: the policy permits only the files
-  # of this server.
+  # of this server. The icon is in the HTML.
   @policy "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; " <>
-            "form-action 'self'; base-uri 'none'; frame-ancestors 'none'"
+            "img-src data:; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"
 
   defp security(conn, _options) do
     conn

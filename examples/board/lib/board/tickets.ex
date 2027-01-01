@@ -53,7 +53,7 @@ defmodule Board.Tickets do
         :"$end_of_table" -> []
       end
 
-    {:ets.select_count(@index, [{key, [], [true]}]), first}
+    {count(column), first}
   end
 
   def column(column, query, limit) do
@@ -62,6 +62,9 @@ defmodule Board.Tickets do
     found = for {id, title} <- titles, String.contains?(title, query), do: id
     {length(found), found |> Enum.take(limit) |> tickets()}
   end
+
+  @doc "The number of the tickets in a column."
+  def count(column), do: :ets.select_count(@index, [{{{column, :_, :_}, :_}, [], [true]}])
 
   # The index has the negative number: the last ticket is then the first one.
   defp tickets(ids), do: for(id <- ids, ticket = get(-id), do: ticket)

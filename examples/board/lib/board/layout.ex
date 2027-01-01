@@ -3,6 +3,8 @@ defmodule Board.Layout do
 
   import ARIA.Template
 
+  alias Board.Tickets
+
   @doc "The document."
   def document(title, page) do
     ~HTML"""
@@ -13,12 +15,28 @@ defmodule Board.Layout do
         <meta name="viewport" content="width=device-width">
         <meta name="color-scheme" content="light dark">
         <title>{{title}}</title>
+        <link rel="icon" href="{{icon(Tickets.count("todo"))}}">
         <link rel="stylesheet" href="/assets/board.css">
         <script type="module" src="/assets/board.js"></script>
       </head>
       <body class="min-h-dvh bg-stone-100 text-stone-900 dark:bg-stone-950 dark:text-stone-100">{{page}}</body>
     </html>
     """
+  end
+
+  # The number of the open tickets is in the icon of each tab.
+  defp icon(count) do
+    text = if count > 99, do: "99+", else: count
+
+    svg =
+      ~HTML"""
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
+        <rect width="32" height="32" rx="8" fill="teal"/>
+        <text x="16" y="22" text-anchor="middle" font-family="sans-serif" font-size="16" fill="white">{{text}}</text>
+      </svg>
+      """
+
+    "data:image/svg+xml," <> Web.encode_uri_component(svg |> to_iodata() |> IO.iodata_to_binary())
   end
 
   @doc "The top of a page: the name of the user, and the people who are here."

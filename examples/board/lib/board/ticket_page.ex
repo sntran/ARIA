@@ -24,7 +24,7 @@ defmodule Board.TicketPage do
   end
 
   @impl ARIA.Live
-  def channels(state), do: ["ticket-#{state.id}", "people"]
+  def channels(state), do: ["ticket-#{state.id}", "people", "board"]
 
   @impl ARIA.Live
   def submit(_fields, %{user: nil} = state), do: %{state | note: "Write your name first."}

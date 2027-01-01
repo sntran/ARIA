@@ -32,6 +32,7 @@ one file, with no Node.js. It needs Erlang/OTP 29 and Elixir 1.20.
 | `allow_upload/3` | A form with a file | `FormData`, `File` | `import.ex` |
 | `Task.async` with progress | Streams with backpressure, and a stop button | Streams, Compression, `AbortController` | `import.ex` |
 | `Phoenix.Token` | A signature | Web Crypto | `signature.ex` |
+| `<.live_title>`, and a hook for the icon | Values in the document | `<title>`, `<link rel="icon">` | `layout.ex` |
 | A cluster, or Redis | `fetch` and `EventSource` | Fetch, server-sent events | `leader.ex` |
 
 With no script in the browser, all of it works too, but not the drag: each card also has a
