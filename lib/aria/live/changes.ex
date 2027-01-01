@@ -53,7 +53,6 @@ defmodule ARIA.Live.Changes do
   end
 
   # The HTML with no values that are only for the first request.
-  defp fixed({:safe, parts}), do: fixed(parts)
   defp fixed({kind, _value}) when kind in [:initial, :id], do: ""
   defp fixed({_kind, _name, parts}), do: fixed(parts)
   defp fixed(parts) when is_list(parts), do: Enum.map(parts, &fixed/1)

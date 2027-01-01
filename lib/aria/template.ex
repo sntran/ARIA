@@ -56,8 +56,11 @@ defmodule ARIA.Template do
 
   alias ARIA.Template.Engine
 
-  @typedoc "The result of `~HTML`: its texts, and its places."
-  @opaque t :: {:safe, term()}
+  @typedoc """
+  The result of `~HTML`, or of `~H` of Phoenix LiveView: see the guide
+  [Templates of LiveView](liveview-templates.md).
+  """
+  @type t :: {:safe, term()} | struct()
 
   @doc "A template. See the module."
   defmacro sigil_HTML({:<<>>, meta, [text]}, []) do
@@ -73,7 +76,7 @@ defmodule ARIA.Template do
   A value only for the first request: the `value` of an input that the user changes, or
   a nonce that is different for each request. A different value does not change the page.
   """
-  def initial(value), do: {:initial, value}
+  def initial(value), do: {:safe, [{:initial, value}]}
 
   @doc "HTML that the template does not escape. Never give it the text of a user."
   def raw(html), do: {:safe, IO.iodata_to_binary(html)}
@@ -86,4 +89,5 @@ defmodule ARIA.Template do
   def to_iodata({:id, _parts}), do: []
   def to_iodata(parts) when is_list(parts), do: Enum.map(parts, &to_iodata/1)
   def to_iodata(text) when is_binary(text), do: text
+  def to_iodata(template), do: template |> Engine.parts() |> to_iodata()
 end

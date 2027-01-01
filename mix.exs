@@ -16,7 +16,15 @@ defmodule ARIA.MixProject do
       description: @description,
       name: "ARIA",
       source_url: @repo_url,
-      docs: [main: "readme", extras: ["README.md", "guides/components.md", "CONTRIBUTING.md"]],
+      docs: [
+        main: "readme",
+        extras: [
+          "README.md",
+          "guides/components.md",
+          "guides/liveview-templates.md",
+          "CONTRIBUTING.md"
+        ]
+      ],
       package: [
         licenses: ["Apache-2.0"],
         links: %{"GitHub" => @repo_url},
@@ -36,6 +44,8 @@ defmodule ARIA.MixProject do
       # The server of the example and of the tests.
       {:bandit, "~> 1.8", only: [:dev, :test]},
       {:stream_data, "~> 1.3", only: :test},
+      # The templates `~H`: a page can use them, but the library does not need LiveView.
+      {:phoenix_live_view, "~> 1.1", only: :test},
       # The TLA+ model checker, in Elixir. It checks the specifications in `tla/`, and
       # the conformance tests compare the code with them. The commit is fixed.
       {:accord,
