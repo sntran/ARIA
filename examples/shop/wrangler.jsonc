@@ -1,0 +1,21 @@
+// Cloudflare Workers: `npm run build`, and then `npm run preview` or `npm run deploy`.
+{
+  "name": "aria",
+  "main": "worker.js",
+  "compatibility_date": "2026-09-01",
+  // The VM of the Durable Object serves all its requests.
+  "compatibility_flags": ["no_handle_cross_request_promise_resolution"],
+  // app.com goes into the Worker as bytes.
+  "rules": [{ "type": "Data", "globs": ["**/*.com"], "fallthrough": true }],
+  "durable_objects": { "bindings": [{ "name": "BEAM", "class_name": "Beam" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Beam"] }],
+  // A new deploy makes a new snapshot of the VM.
+  "version_metadata": { "binding": "BEAM_VERSION" },
+  "vars": { "BEAM_MAX_BODY": "65536", "BEAM_MAX_REQUESTS": "200" },
+  // Each preview has its own Durable Object, thus its own shop.
+  "previews": {
+    "durable_objects": { "bindings": [{ "name": "BEAM", "class_name": "Beam" }] },
+    "version_metadata": { "binding": "BEAM_VERSION" },
+    "vars": { "BEAM_MAX_BODY": "65536", "BEAM_MAX_REQUESTS": "200" }
+  }
+}

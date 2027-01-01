@@ -1,0 +1,14 @@
+{
+  "name": "aria-shop",
+  "private": true,
+  "scripts": {
+    "build": "MIX_ENV=prod beam.com . -o app.com --target wasm32",
+    "dev": "wrangler dev",
+    "preview": "wrangler preview",
+    "deploy": "wrangler deploy"
+  },
+  "devDependencies": {
+    "beam.com": "0.1.0-rc.9",
+    "wrangler": "4.169.1"
+  }
+}
