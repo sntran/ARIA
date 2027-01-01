@@ -14,10 +14,11 @@ defmodule ARIA.Template.Engine do
 
   import ARIA.Template, only: [to_iodata: 1]
 
+  alias ARIA.Template.HEEx
   alias ARIA.Template.Values
 
   def parts({:safe, parts}), do: parts
-  def parts({:initial, _value} = part), do: part
+  def parts(%{__struct__: Phoenix.LiveView.Rendered} = heex), do: HEEx.parts(heex)
   def parts(list) when is_list(list), do: Enum.map(list, &parts/1)
   def parts(number) when is_integer(number), do: Integer.to_string(number)
 
@@ -34,7 +35,7 @@ defmodule ARIA.Template.Engine do
 
   def place(name, value) do
     case parts(value) do
-      {:initial, _value} = part -> part
+      [{:initial, _value} = part] -> part
       [{:place, _name, parts}] -> {:place, name, parts}
       parts -> {:place, name, parts}
     end
@@ -84,7 +85,10 @@ defmodule ARIA.Template.Engine do
   # The name has the space in front of it.
   def attribute(_name, value) when value in [nil, false], do: ""
   def attribute(name, true), do: name
-  def attribute(name, {:initial, value}), do: {:initial, {:safe, attribute(name, value)}}
+
+  def attribute(name, {:safe, [{:initial, value}]}),
+    do: {:initial, {:safe, attribute(name, value)}}
+
   def attribute(name, value), do: [name, ~s(="), flat(value), ~s(")]
 
   def attribute_value([_name, _quote, value, _end]), do: value
@@ -169,13 +173,18 @@ defmodule ARIA.Template.Engine do
         {_variable, index} -> "\0#{index}\0"
       end)
 
-    attribute = ~S{\s+(?!id[\s=])[^\s"'>/=]+(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'>]+))?}
-    id = ~S{\s+id\s*=\s*(?|"([^"]*)"|'([^']*)'|([^\s"'>]+))}
+    if id = find_id(text), do: [{:id, id |> String.split("\0") |> id_parts(parts)}], else: []
+  end
 
-    case Regex.run(Regex.compile!("^\\s*<[a-z][^\\s>/]*(?:#{attribute})*#{id}", "i"), text) do
-      [_all, id] -> [{:id, id |> String.split("\0") |> id_parts(parts)}]
-      nil -> []
-    end
+  @doc "The attribute `id` of the first element of an HTML text, or `nil`."
+  def find_id(html) do
+    regex = ~r{
+      ^(?:\s|<!--.*?-->)*<[a-z][^\s>/]*
+      (?:\s+(?!id[\s=])[^\s"'>/=]+(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'>]+))?)*
+      \s+id\s*=\s*(?|"([^"]*)"|'([^']*)'|([^\s"'>]+))
+    }isx
+
+    with [_all, id] <- Regex.run(regex, html), do: id
   end
 
   # A text, a number of a value, a text, and so on.

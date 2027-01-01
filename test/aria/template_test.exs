@@ -79,6 +79,7 @@ defmodule ARIA.TemplateTest do
           {~HTML|
             <li class="a" hidden title='id="y"' ID = 'x-{{1}}' id="z">|, "x-1"},
           {~HTML|<li id=x_1>|, "x_1"},
+          {~HTML|<!-- <b id="a"> --> <li id="x">|, "x"},
           {~HTML|<li class={{nil}} id={{id}}>|, "a%20b"},
           {~HTML|<li id="{{raw(~s(<?end>"))}}">|, "%3C%3Fend%3E%22"},
           {~HTML|<li id="é.1">|, "%C3%A9%2E1"},
@@ -167,17 +168,19 @@ defmodule ARIA.TemplateTest do
 
   test "a document has its title, and the hash of the other parts" do
     document = fn title, nonce, text ->
-      Changes.document(
-        ~HTML|<TITLE lang="en">{{title}} - Shop</title ><link nonce="{{initial nonce}}">
-        {{text}}{{[bold(text)]}}|
-      )
+      template = ~HTML"""
+      <!doctype html><TITLE lang="en">{{title}} - Shop</title >
+      <link nonce="{{initial nonce}}">{{text}}{{[bold(text)]}}
+      """
+
+      Changes.document(parts(template))
     end
 
     assert {"a &#38; b - Shop", hash} = document.("a & b", 1, "c")
     assert {"b - Shop", ^hash} = document.("b", 2, "c")
     assert {"b - Shop", other} = document.("b", 2, "d")
     assert other != hash
-    assert {nil, _hash} = Changes.document(~HTML|<titles>a</titles>|)
+    assert {nil, _hash} = Changes.document(parts(~HTML|<titles>a</titles>|))
   end
 
   test "a page of a different application is new" do

@@ -347,7 +347,8 @@ defmodule ARIA.Live do
   @doc false
   # The document with no page, and the parts of the page.
   def document(module, state),
-    do: {module.document(state, Template.raw("")), Engine.parts(module.render(state))}
+    do:
+      {Engine.parts(module.document(state, Template.raw(""))), Engine.parts(module.render(state))}
 
   defp status(status),
     do: Response.new(nil, status: status, headers: %{"cache-control" => "no-store"})

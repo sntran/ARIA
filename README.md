@@ -10,6 +10,7 @@ the tag for it.
 | `ARIA.Live` | A page that shows each change at once: a click of the user, and a change of a different user. |
 | `ARIA.Template` | The templates. The library finds the values that change. |
 | [Components](guides/components.md) | Functions that give HTML, with a declarative shadow root for the look. |
+| [Templates of LiveView](guides/liveview-templates.md) | A page can use `~H` and function components. The library does not need LiveView. |
 
 ## A page
 
