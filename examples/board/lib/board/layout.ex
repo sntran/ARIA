@@ -19,7 +19,13 @@ defmodule Board.Layout do
         <link rel="stylesheet" href="/assets/board.css">
         <script type="module" src="/assets/board.js"></script>
       </head>
-      <body class="min-h-dvh bg-stone-100 text-stone-900 dark:bg-stone-950 dark:text-stone-100">{{page}}</body>
+      <body class="group min-h-dvh bg-stone-100 text-stone-900 dark:bg-stone-950 dark:text-stone-100">
+        {{page}}
+        <p role="status" class="fixed right-4 bottom-4 text-sm font-medium">
+          <span class="{{notice()}} group-has-[button[aria-busy=true]]:block">Please wait.</span>
+          <span class="{{notice()}} group-has-[aria-live[connecting]]:block">The connection is lost. The page connects again.</span>
+        </p>
+      </body>
     </html>
     """
   end
@@ -87,9 +93,14 @@ defmodule Board.Layout do
 
   def button,
     do:
-      "rounded-md border border-stone-300 bg-white px-3 py-1.5 font-medium hover:bg-stone-50 focus-visible:outline-2 focus-visible:outline-teal-600 dark:border-stone-700 dark:bg-stone-900 dark:hover:bg-stone-800"
+      "rounded-md border border-stone-300 bg-white px-3 py-1.5 font-medium hover:bg-stone-50 focus-visible:outline-2 focus-visible:outline-teal-600 aria-busy:cursor-progress aria-busy:opacity-70 dark:border-stone-700 dark:bg-stone-900 dark:hover:bg-stone-800"
 
   def main_button,
     do:
-      "rounded-md bg-teal-700 px-3 py-1.5 font-medium text-white hover:bg-teal-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-600"
+      "rounded-md bg-teal-700 px-3 py-1.5 font-medium text-white hover:bg-teal-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-600 aria-busy:cursor-progress aria-busy:opacity-70"
+
+  # A message that the page shows only while the user waits.
+  defp notice,
+    do:
+      "mt-2 hidden rounded-md bg-stone-900 px-3 py-2 text-white shadow-lg dark:bg-stone-100 dark:text-stone-900"
 end

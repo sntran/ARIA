@@ -2,7 +2,7 @@
 
 Accessible Rich Internet Applications for Elixir, with Web Standards. The library
 uses [Web](https://github.com/sntran/web), and works with each server that Plug
-supports. A page needs no build step. It loads one script of 3 KB (compressed), and adds
+supports. A page needs no build step. It loads one script of 4 KB (compressed), and adds
 the tag for it.
 
 | Part | What it does |
@@ -125,6 +125,10 @@ Server-sent events connect again by themselves, and tell the server the last eve
 came. The process waits 15 seconds for the browser: after a short failure of the network,
 the state, the typed text, and the clicks of that time stay. When the user closes the page,
 the process stops at once.
+
+When a request is slow, its button has `aria-busy="true"`. When the connection is away for
+more than 2 seconds, the element `<aria-live>` has the attribute `connecting`. The guide
+[Accessibility](guides/accessibility.md) shows how to tell the two to each user, with only CSS.
 
 An idle page needs little memory: its processes hibernate, and the parts of a long list are
 compressed. The events are compressed too, for a browser that can read Zstandard.

@@ -84,6 +84,10 @@ defmodule ARIA.Live do
 
   A link to a different page calls the `c:init/1` of that page, in the same process.
 
+  While the page has no connection for more than 2 seconds, the element `<aria-live>` has the
+  attribute `connecting`. While a request needs more than 300 ms, its button has
+  `aria-busy="true"`. The guide [Accessibility](accessibility.md) shows the two to the user.
+
   The process stops at once when the user closes the page. A program that is not a browser
   never connects: its process stops after 15 seconds. When 1,000 processes wait for their
   first stream, more requests leave no process, and the connection of the browser makes one.

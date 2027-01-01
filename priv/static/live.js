@@ -7,6 +7,9 @@ const live = document.querySelector("aria-live");
 let id = live.getAttribute("page"), url = new URL(location);
 let stream, page, opened, connected = false, delay = 0, visited;
 let changes = Promise.resolve(), requests = Promise.resolve(), waiting = 0;
+// The work of each control whose request is on its way, and the timer of a lost connection.
+const controls = new Map();
+let lost;
 
 const name = () => id.split("/")[0];
 // The third part of a version is the document around the page, with no places.
@@ -31,6 +34,9 @@ function connect() {
     id = lastEventId;
     connected = true;
     delay = 0;
+    clearTimeout(lost);
+    lost = undefined;
+    live.removeAttribute("connecting");
     open(true);
   });
   on("url", ({ data }) => change(() => visited?.(data)));
@@ -48,6 +54,9 @@ function connect() {
   // When that page went away, the server ends the stream, and the script opens a new one.
   on("error", () => {
     wait();
+    // The user sees only a connection that is away for a longer time. This is not `aria-busy`:
+    // some screen readers hide the content of a busy element, here the full page.
+    lost ??= setTimeout(() => live.setAttribute("connecting", ""), 2_000);
     if (source.readyState !== EventSource.CLOSED) return;
     if (delay > 0) open(connected = false);
     setTimeout(connect, delay);
@@ -100,6 +109,24 @@ function request(step) {
   return answer;
 }
 
+// The control of a slow request is busy until the answer. A fast request shows nothing. It is
+// not the form: a screen reader can ignore an `<output>` in a busy element.
+function busy(control) {
+  const work = controls.get(control) ?? { requests: 0 };
+  controls.set(control, work);
+  work.requests++;
+  work.timer ??= setTimeout(() => {
+    work.marked = true;
+    control?.setAttribute("aria-busy", "true");
+  }, 300);
+  return () => {
+    if (--work.requests > 0) return;
+    controls.delete(control);
+    clearTimeout(work.timer);
+    if (work.marked) control?.removeAttribute("aria-busy");
+  };
+}
+
 async function submit(href, body, reset) {
   if (connected && (await page)) {
     const { status } = await fetch(href, { method: "POST", body, headers: { "aria-live": name() } });
@@ -113,9 +140,9 @@ async function submit(href, body, reset) {
   if (!connected) location.reload();
 }
 
-const send = (body, reset) => {
-  const { href } = url;
-  request(() => submit(href, body, reset)).catch(reportError);
+const send = (control, body, reset) => {
+  const { href } = url, done = busy(control);
+  request(() => submit(href, body, reset)).catch(reportError).then(done);
 };
 
 // The fields of a form, with the button of the click. The form can also be in the document
@@ -127,7 +154,7 @@ document.addEventListener("submit", (event) => {
   event.preventDefault();
   const data = new FormData(form, submitter);
   const files = [...data.values()].some((value) => typeof value !== "string");
-  send(files ? data : new URLSearchParams(data), resets(form));
+  send(submitter, files ? data : new URLSearchParams(data), resets(form));
 });
 
 // Gives the function that resets the form. The text that the user types after the click
@@ -166,7 +193,7 @@ function here(form, method, submitter) {
 // `<button command="--more" commandfor="stock" value="3">` sends the same fields as the
 // button of a form `<button name="more" value="3">`.
 document.addEventListener("command", ({ command, source }) => {
-  if (command.startsWith("--")) send(new URLSearchParams({ [command.slice(2)]: source.value ?? "" }));
+  if (command.startsWith("--")) send(source, new URLSearchParams({ [command.slice(2)]: source.value ?? "" }));
 }, true);
 
 // This event comes for each link and search of the page, and for the buttons Back and
