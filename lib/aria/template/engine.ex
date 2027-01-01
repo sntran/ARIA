@@ -128,7 +128,7 @@ defmodule ARIA.Template.Engine do
     ids = for {:item, _name, id, _template, _hash} <- items, do: id
 
     names =
-      if nil in ids or MapSet.size(MapSet.new(ids)) < length(ids),
+      if nil in ids or map_size(:maps.from_keys(ids, nil)) < length(ids),
         do: Enum.map(1..length(ids)//1, &Integer.to_string/1),
         else: ids
 

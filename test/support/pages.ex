@@ -191,5 +191,8 @@ defmodule ARIA.Test.Visit do
   end
 
   @impl ARIA.Live
+  def document(%{fault: "document", count: 1}, page),
+    do: ~HTML|<!doctype html><title>Other</title>{{page}}|
+
   def document(_state, page), do: ~HTML|<!doctype html><title>Visit</title>{{page}}|
 end
