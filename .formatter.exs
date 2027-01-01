@@ -4,7 +4,7 @@
   inputs: [
     "{mix,.formatter}.exs",
     "{lib,test}/**/*.{ex,exs}",
-    "examples/shop/mix.exs",
-    "examples/shop/lib/**/*.ex"
+    "examples/*/mix.exs",
+    "examples/*/{config,lib,test}/**/*.{ex,exs}"
   ]
 ]

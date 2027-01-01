@@ -2,7 +2,7 @@ defmodule ARIA.MixProject do
   use Mix.Project
 
   @repo_url "https://github.com/sntran/ARIA"
-  @description "Accessible rich interactive applications for Elixir, with Web Standards."
+  @description "Accessible Rich Internet Applications for Elixir, with Web Standards."
 
   def project do
     [

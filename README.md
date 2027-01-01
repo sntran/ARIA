@@ -1,6 +1,6 @@
 # ARIA
 
-Accessible rich interactive applications for Elixir, with Web Standards. The library
+Accessible Rich Internet Applications for Elixir, with Web Standards. The library
 uses [Web](https://github.com/sntran/web), and works with each server that Plug
 supports. A page needs no build step. It loads one script of 3 KB (compressed), and adds
 the tag for it.
@@ -139,6 +139,10 @@ mix run --no-halt
 
 Open <http://localhost:4000> in two windows, and click in one of them. The
 [guide of the example](examples/shop/README.md) tells how to run it on Cloudflare Workers.
+
+[The board](examples/board/README.md) is a larger application: a team board with drag, a
+live search, an import, an API, a second server that follows the first one, and the
+classes of Tailwind CSS. Its guide compares each part with LiveView.
 
 ## The standards
 

@@ -1,6 +1,6 @@
 defmodule ARIA do
   @moduledoc """
-  Accessible rich interactive applications, with Web Standards.
+  Accessible Rich Internet Applications, with Web Standards.
 
     * `ARIA.Live` - a page that shows each change at once.
     * `ARIA.Template` - the templates of its HTML.
