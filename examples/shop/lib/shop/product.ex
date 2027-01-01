@@ -23,8 +23,30 @@ defmodule Shop.Product do
   end
 
   @impl ARIA.Live
-  def document(id, page),
-    do: Shop.Layout.document((Products.get(id) || %{name: "Not found"}).name, page)
+  def document(id, page) do
+    case Products.get(id) do
+      nil -> Shop.Layout.document("Not found", page)
+      product -> Shop.Layout.document("#{product.name} (#{product.stock})", page, data(product))
+    end
+  end
+
+  # The data for a search engine. The values are JSON, and they change with the page.
+  defp data(product) do
+    ~HTML"""
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "Product",
+        "name": {{product.name}},
+        "offers": {
+          "@type": "Offer",
+          "availability": {{if product.stock > 0, do: "https://schema.org/InStock", else: "https://schema.org/SoldOut"}},
+          "inventoryLevel": {"@type": "QuantitativeValue", "value": {{product.stock}}}
+        }
+      }
+    </script>
+    """
+  end
 
   @impl ARIA.Live
   def render(id) do

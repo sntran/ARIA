@@ -7,8 +7,14 @@ defmodule ARIA.Template.Engine do
   #   * `{:place, name, parts}` - a part that can change alone. Its name is different from
   #     the other names in the same template.
   #   * `{:list, name, places}` - the items of a loop.
+  #   * `{:element, name, parts}` - a place for an element with a value in its tag. Its name
+  #     is not in the names of the places in it: in a template, each place has its number.
   #   * `{:initial, value}` - a part that does not change the page.
+  #   * `{:page, []}` - the place of the page in its document.
   #   * `{:id, parts}` - the `id` of the first element. It has no HTML.
+  #   * `{:elements, function}` - the first part of a template that has elements. The parts
+  #     after it have no elements: they are for an item of a loop, which is small, and there
+  #     can be many. The function gives the parts with the elements.
 
   @behaviour EEx.Engine
 
@@ -17,6 +23,7 @@ defmodule ARIA.Template.Engine do
   alias ARIA.Template.HEEx
   alias ARIA.Template.Values
 
+  def parts({:safe, [{:elements, parts} | _flat]}), do: parts.()
   def parts({:safe, parts}), do: parts
   def parts(%{__struct__: Phoenix.LiveView.Rendered} = heex), do: HEEx.parts(heex)
   def parts(list) when is_list(list), do: Enum.map(list, &parts/1)
@@ -46,7 +53,7 @@ defmodule ARIA.Template.Engine do
   defp items(list) do
     items =
       for item <- list do
-        case place("1", item) do
+        case place("1", flat_item(item)) do
           {:place, _name, parts} -> parts
           part -> [part]
         end
@@ -61,6 +68,9 @@ defmodule ARIA.Template.Engine do
 
     Enum.zip_with(ids, items, &{:place, &1, &2})
   end
+
+  defp flat_item({:safe, [{:elements, _parts} | flat]}), do: {:safe, flat}
+  defp flat_item(item), do: item
 
   # Only letters, digits, `-`, and `_` stay: a name is in a marker, and a dot is between two
   # names.
@@ -78,9 +88,27 @@ defmodule ARIA.Template.Engine do
   # A value with no places in it.
   def flat(value), do: value |> parts() |> join()
 
-  defp join({kind, _name, parts}) when kind in [:place, :list], do: join(parts)
+  defp join({_kind, _name, parts}), do: join(parts)
   defp join(parts) when is_list(parts), do: Enum.map(parts, &join/1)
   defp join(part), do: part
+
+  # An element, and the values that change it.
+  def element(name, parts, values) do
+    if Enum.all?(values, &initial?/1), do: parts, else: {:element, name, parts}
+  end
+
+  defp initial?({:initial, _value}), do: true
+  defp initial?(parts) when is_list(parts), do: Enum.any?(parts, &initial?/1)
+  defp initial?(_part), do: false
+
+  # A value in the JSON of a script. With no `<`, a text cannot end the script.
+  def json({:safe, _parts} = template), do: flat(template)
+  def json([{:safe, _parts} | _] = templates), do: flat(templates)
+  def json(value), do: value |> JSON.encode!() |> String.replace("<", "\\u003c")
+
+  # A condition that is not true adds nothing to the JSON.
+  def json_tag(nil), do: ""
+  def json_tag(value), do: json(value)
 
   # The name has the space in front of it.
   def attribute(_name, value) when value in [nil, false], do: ""
@@ -110,15 +138,17 @@ defmodule ARIA.Template.Engine do
   end
 
   @impl EEx.Engine
-  def handle_expr(state, "=", expr), do: add({Values.kind(state.where), expr}, state)
+  def handle_expr(state, "=", expr) do
+    case Values.kind(state.where) do
+      :json -> add({:json_tag, expr}, state)
+      kind -> add({kind, expr}, state)
+    end
+  end
+
   def handle_expr(state, "", expr), do: %{state | code: [expr | state.code]}
 
-  defp add("", state), do: state
-
-  defp add(text, %{parts: [before | parts]} = state) when is_binary(text) and is_binary(before),
-    do: %{state | parts: [before <> text | parts]}
-
-  defp add(text, state) when is_binary(text), do: %{state | parts: [text | state.parts]}
+  defp add(part, state) when is_binary(part) or elem(part, 0) in [:open, :close],
+    do: Values.add(part, state)
 
   defp add({:place, expr}, state) do
     places = state.places + 1
@@ -128,15 +158,19 @@ defmodule ARIA.Template.Engine do
   defp add(value, %{code: code} = state) do
     variable = Macro.var(:"part#{length(code) + 1}", __MODULE__)
 
-    {part, value} =
+    {part, value, state} =
       case value do
-        {:attribute, name, expr} -> {{:attribute, name, variable}, call(:attribute, [name, expr])}
-        {:place, name, expr} -> {variable, call(:place, [name, expr])}
-        {:flat, expr} -> {variable, call(:flat, [expr])}
+        {:place, name, expr} ->
+          {variable, call(:place, [name, expr]), state}
+
+        {:attribute, name, expr} ->
+          {{:attribute, name, variable}, call(:attribute, [name, expr]), Values.mark(state)}
+
+        {kind, expr} ->
+          {{:value, variable}, call(kind, [expr]), Values.mark(state)}
       end
 
-    code = [quote(do: unquote(variable) = unquote(value)) | code]
-    %{state | code: code, parts: [part | state.parts]}
+    Values.add(part, %{state | code: [quote(do: unquote(variable) = unquote(value)) | code]})
   end
 
   defp call(name, arguments),
@@ -147,19 +181,36 @@ defmodule ARIA.Template.Engine do
 
   @impl EEx.Engine
   def handle_body(state) do
-    parts = Enum.reverse(state.parts)
+    parts = Values.parts(state)
+    flat = Values.flat(parts)
+    id = first_id(flat)
 
-    variables =
-      Enum.map(parts, fn
-        {:attribute, _name, variable} -> variable
-        part -> part
-      end)
+    elements =
+      if flat == parts,
+        do: [],
+        else: [elements: quote(do: fn -> unquote(id ++ Enum.map(parts, &part/1)) end)]
 
     quote do
       unquote_splicing(Enum.reverse(state.code))
-      {:safe, unquote(first_id(parts) ++ variables)}
+      {:safe, unquote(elements ++ id ++ Enum.map(flat, &part/1))}
     end
   end
+
+  defp part({:attribute, _name, variable}), do: variable
+  defp part({:value, variable}), do: variable
+
+  defp part({:element, name, parts}),
+    do: call(:element, [name, Enum.map(parts, &part/1), values(parts)])
+
+  defp part(part), do: part
+
+  defp values(parts),
+    do:
+      for(
+        part <- parts,
+        match?({:attribute, _, _}, part) or match?({:value, _}, part),
+        do: part(part)
+      )
 
   # Finds the `id` of the first element when the template compiles. In the text, each value
   # has its number between two characters that HTML does not have.
@@ -169,7 +220,7 @@ defmodule ARIA.Template.Engine do
       |> Enum.with_index()
       |> Enum.map_join(fn
         {text, _index} when is_binary(text) -> text
-        {{:attribute, name, _variable}, index} -> "#{name}=\"\0#{index}\0\""
+        {{:attribute, name, _value}, index} -> "#{name}=\"\0#{index}\0\""
         {_variable, index} -> "\0#{index}\0"
       end)
 
@@ -194,7 +245,7 @@ defmodule ARIA.Template.Engine do
     value =
       case Enum.at(parts, String.to_integer(index)) do
         {:attribute, _name, variable} -> call(:attribute_value, [variable])
-        variable -> variable
+        part -> part(part)
       end
 
     [text, value | id_parts(rest, parts)]

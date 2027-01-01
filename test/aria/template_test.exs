@@ -38,23 +38,110 @@ defmodule ARIA.TemplateTest do
   defp unescape(text),
     do: Regex.replace(~r/&#(\d+);/, text, fn _all, code -> <<String.to_integer(code)>> end)
 
-  test "a value in text is a place, and the other values change the place around them" do
+  test "a value in text is a place, and for the other values, the element around them" do
     for {template, html} <- [
           {~HTML|<b>{{1}}</b><%= 2 %>|, "<b>[1:1]</b>[2:2]"},
-          {~HTML|<b a="{{1}}" b={{2}} c="d {{3}}">{{4}}</b>|,
-           ~s(<b a="1" b="2" c="d 3">[1:4]</b>)},
+          {~HTML|<i>{{0}}</i><b a="{{1}}" b={{2}} c="d {{3}}">{{4}}</b>|,
+           ~s(<i>[1:0]</i>[3:<b a="1" b="2" c="d 3">[2:4]</b>])},
           {~HTML|<title>{{1}}</title><textarea>{{2}}</TEXTAREA>{{3}}|,
-           "<title>1</title><textarea>2</TEXTAREA>[1:3]"},
-          {~HTML|<p><template shadowrootmode="open">{{1}}<template>{{2}}</template>{{3}}</template>{{4}}|,
-           ~s(<p><template shadowrootmode="open">1<template>2</template>3</template>[1:4])},
-          {~HTML|<svg width="1"/>{{1}}<svg><path/><g>{{2}}</g></svg>{{3}}</svg>{{4}}|,
-           ~s(<svg width="1"/>[1:1]<svg><path/><g>2</g></svg>[2:3]</svg>[3:4])},
+           "[1:<title>1</title>][2:<textarea>2</TEXTAREA>][3:3]"},
+          {~HTML|<style><%= 1 %></style><script><%= 2 %></script>{{3}}|,
+           "[1:<style>1</style>][2:<script>2</script>][3:3]"},
+          # An element with a shadow root gets a new one only with a new element.
+          {~HTML|{{0}}<p><template shadowrootmode="open">{{1}}<template>{{2}}</template>{{3}}</template>{{4}}</p>|,
+           ~s([1:0][3:<p><template shadowrootmode="open">1<template>2</template>3</template>[2:4]</p>])},
+          {~HTML|<svg width="{{0}}"/>{{1}}<svg><path/><g>{{2}}</g></svg>{{3}}</svg>{{4}}|,
+           ~s([1:<svg width="0"/>][2:1][3:<svg><path/><g>2</g></svg>][4:3]</svg>[5:4])},
           {~HTML|<svg>{{bold(1)}}</svg><b a="{{rows([1])}}">{{bold(2)}}</b>|,
-           ~s(<svg><b>1</b></svg><b a="<i>1</i>">[1:<b>[1.1:2]</b>]</b>)},
+           ~s([1:<svg><b>1</b></svg>][3:<b a="<i>1</i>">[2:<b>[2.1:2]</b>]</b>])},
           {~HTML|{{initial 1}}<%= if true do %>{{2}}<% end %><%= if false do %>{{3}}<% end %>|,
            "1[2:2][3:]"}
         ],
         do: assert(places(template) == html)
+  end
+
+  test "the place of an element ends at the end of the element" do
+    for {template, html} <- [
+          {~HTML|<div><div a={{1}}><div></div></div></div>{{2}}|,
+           ~s(<div>[1:<div a="1"><div></div></div>]</div>[2:2])},
+          {~HTML|<a b={{1}}><a b={{2}}></a>{{3}}</a>|, ~s(<a b="1">[1:<a b="2"></a>][2:3]</a>)},
+          {~HTML|{{0}}<a b={{1}}><a b={{2}}></a>{{3}}</a>|,
+           ~s([1:0][4:<a b="1">[2:<a b="2"></a>][3:3]</a>])},
+          {~HTML|{{0}}<input a={{1}}><IMG a={{2}}/><p>|,
+           ~s([1:0][2:<input a="1">][3:<IMG a="2"/>]<p>)},
+          # An element with no end is in the place of the element around it.
+          {~HTML|{{0}}<ul><li a={{1}}>b<li></ul><p a={{2}}>|,
+           ~s([1:0][2:<ul><li a="1">b<li></ul>]<p a="2">)},
+          # An initial value does not change the element, but a second value does.
+          {~HTML|{{0}}<a b={{initial 1}}></a><a b={{initial 1}} c={{2}}></a>|,
+           ~s([1:0]<a b="1"></a>[3:<a b="1" c="2"></a>])},
+          {~HTML|{{0}}</p><a></b><p a={{1}}></p>|, ~s([1:0]</p><a></b>[2:<p a="1"></p>])},
+          # The browser adds `<tbody>` and `<colgroup>`.
+          {~HTML|{{0}}<table><col a={{1}}><tr a={{2}}><td a={{3}}></td></tr></table>|,
+           ~s([1:0][3:<table><col a="1"><tr a="2">[2:<td a="3"></td>]</tr></table>])},
+          {~HTML|{{0}}<table><tbody><tr a={{1}}></tr></tbody></table>|,
+           ~s([1:0]<table><tbody>[2:<tr a="1"></tr>]</tbody></table>)},
+          # No marker can be around these elements.
+          {~HTML|<html a={{1}}><head a={{2}}></head><body a={{3}}>{{4}}</body></html>|,
+           ~s(<html a="1"><head a="2"></head><body a="3">[1:4]</body></html>)},
+          # A condition in a tag, and a template that is one element.
+          {~HTML|{{0}}<p <%= if true do %>a="{{1}}"<% end %>>{{2}}</p>|,
+           ~s([1:0][3:<p a="1">[2:2]</p>])},
+          {~HTML|{{0}}<%= if true do %> <p a={{1}}>{{2}}</p> <% end %>|,
+           ~s([1:0][2: <p a="1">[2.1:2]</p> ])},
+          {~HTML|{{0}}<%= if true do %></p><p a={{1}}><% end %>|, ~s([1:0][2:</p><p a="1">])}
+        ],
+        do: assert(places(template) == html)
+  end
+
+  test "an element of an item is in the place of the item" do
+    row = fn id -> ~HTML|<li id="{{id}}"><a b="{{id}}">{{id}}</a>{{link(id)}}</li>| end
+
+    # The component has its own place, and its element.
+    assert places(~HTML|<ul>{{[row.(5)]}}</ul>|) ==
+             ~s(<ul>[1:[1.5:<li id="5"><a b="5">[1.5.1:5]</a>) <>
+               ~s([1.5.3:[1.5.3.1:5][1.5.3.2:<a b="5"></a>]]</li>][1-last]]</ul>)
+  end
+
+  defp link(id), do: ~HTML|{{id}}<a b="{{id}}"></a>|
+
+  test "a value in the JSON of a script is JSON" do
+    text = ~s(</script> "é"\n{{1}})
+    offer = ~HTML|, "offer": {"price": {{1.5}}}|
+
+    for {template, html} <- [
+          {~HTML|<script type="application/json">{{[1]}}</script>{{1}}|, "[1]"},
+          {~HTML|<SCRIPT type='importmap'>{{[1]}}</script >{{1}}|, "[1]"},
+          {~HTML|<script type="speculationrules" a={{1}}>{{[1]}}</script>{{1}}|, "[1]"},
+          {~HTML|<script type="application/json"><%= [1] %></script>{{1}}|, "[1]"},
+          {~HTML|<script type="application/json">[<%= for n <- [1, 2] do %>{{n}}, <% end %>3]</script>{{1}}|,
+           "[1, 2, 3]"},
+          {~HTML|<script type="text/plain">{{[1]}}</script>{{1}}|, "{{[1]}}"},
+          {~HTML|<script>{{[1]}}</script>{{1}}|, "{{[1]}}"}
+        ],
+        do: assert(html(template) =~ ~r/<script[^>]*>#{Regex.escape(html)}<\/script ?>1$/i)
+
+    html = html(json(text, offer))
+
+    assert [_all, json] =
+             Regex.run(~r/^<script type='application\/ld\+json'>(.*?)<\/script>/s, html)
+
+    assert JSON.decode!(json) == %{
+             "{" => "\"{",
+             "name" => text,
+             "list" => [1, nil],
+             "offer" => %{"price" => 1.5}
+           }
+
+    [old, new] = for text <- [text, "b"], do: parts(~HTML|{{1}}{{json(text, offer)}}|)
+    assert IO.iodata_to_binary(Changes.changes(old, new)) =~ ~r/^<template for="2"><\?start/
+  end
+
+  defp json(text, offer) do
+    ~HTML"""
+    <script type='application/ld+json'>{"{": "\"{", "name": {{text}}, "list": {{[1, nil]}}
+    <%= if text do %>{{offer}}<% end %><%= if !text do %>{{offer}}<% end %>}</script>
+    """
   end
 
   defp bold(text), do: ~HTML|<b>{{text}}</b>|
@@ -110,15 +197,18 @@ defmodule ARIA.TemplateTest do
     check all(old <- page(), new <- page(), max_runs: 300) do
       [old_html, new_html] = for page <- [old, new], do: IO.iodata_to_binary(Changes.html(page))
       assert Patch.apply(old_html, Changes.changes(old, new)) == new_html
-      assert Patch.apply(old_html, Changes.changes_since(Changes.version(old), new)) == new_html
+      assert Patch.apply(old_html, Changes.changes_since(version(old), new)) == new_html
       assert IO.iodata_to_binary(Changes.changes(new, new)) == ""
-      assert IO.iodata_to_binary(Changes.changes_since(Changes.version(new), new)) == ""
+      assert IO.iodata_to_binary(Changes.changes_since(version(new), new)) == ""
 
       # Each name is in the page one time.
       names = for [_all, name] <- Regex.scan(~r/<\?\w+ name="(.*?)">/, new_html), do: name
       assert names == Enum.uniq(names)
     end
   end
+
+  # The version of a page with no document.
+  defp version(page), do: page |> Changes.version("") |> String.trim_trailing(".")
 
   property "a value that is different changes only its places" do
     check all(state <- state(), rows = Enum.uniq_by(state.rows, & &1.id), rows != []) do
@@ -128,7 +218,7 @@ defmodule ARIA.TemplateTest do
         new = %{state | rows: List.replace_at(rows, index, %{row | count: 9})}
 
         assert IO.iodata_to_binary(Changes.changes(page(state), page(new))) ==
-                 change("2.row-#{row.id}.2", 9) <> change("4.#{row.id}.1", 9)
+                 change("3.row-#{row.id}.2", 9) <> change("5.#{row.id}.1", 9)
       end
     end
   end
@@ -166,21 +256,85 @@ defmodule ARIA.TemplateTest do
     assert IO.iodata_to_binary(Changes.changes(page.("a"), page.("b"))) == ""
   end
 
-  test "a document has its title, and the hash of the other parts" do
-    document = fn title, nonce, text ->
-      template = ~HTML"""
-      <!doctype html><TITLE lang="en">{{title}} - Shop</title >
-      <link nonce="{{initial nonce}}">{{text}}{{[bold(text)]}}
-      """
+  property "the changes make the new document from the old document" do
+    check all(old <- document(), new <- document(), max_runs: 300) do
+      page = ~s(<aria-live version="1">page</aria-live>)
+      [old_html, new_html] = for html <- [old, new], do: Changes.document_html(html, page)
+      same? = Changes.same_document?(old, new)
 
-      Changes.document(parts(template))
+      for base <- [old, Changes.document_version(old)] do
+        {changes, shown} = Changes.document_changes(base, new)
+        changes = IO.iodata_to_binary(changes)
+
+        if same? do
+          assert shown == new
+          assert same_nonce(Patch.apply(old_html, changes)) == same_nonce(new_html)
+        else
+          # The browser keeps its document.
+          assert {changes, shown} == {"", base}
+        end
+
+        refute changes =~ "aria-live"
+      end
+
+      assert {[], ^new} = Changes.document_changes(Changes.document_version(new), new)
     end
+  end
 
-    assert {"a &#38; b - Shop", hash} = document.("a & b", 1, "c")
-    assert {"b - Shop", ^hash} = document.("b", 2, "c")
-    assert {"b - Shop", other} = document.("b", 2, "d")
-    assert other != hash
-    assert {nil, _hash} = Changes.document(parts(~HTML|<titles>a</titles>|))
+  # An initial value does not change.
+  defp same_nonce(html), do: String.replace(html, ~r/ nonce=".*?"/, "")
+
+  # A document with the page in a component and in a condition.
+  defp document do
+    text = member_of(["a", "b"])
+    wide = frequency([{9, constant(true)}, {1, constant(false)}])
+    lang = frequency([{9, constant("en")}, {1, constant("fr")}])
+
+    map(
+      fixed_map(%{text: text, icon: text, wide: wide, lang: lang, rows: list_of(text)}),
+      fn state ->
+        parts(~HTML"""
+        <html lang="{{state.lang}}">
+          <head><title>{{state.text}} - Shop</title><link rel="icon" href="{{state.icon}}"></head>
+          {{body(state, {:safe, [{:page, []}]})}}
+        </html>
+        """)
+      end
+    )
+  end
+
+  defp body(state, page) do
+    ~HTML"""
+    <body nonce="{{initial make_ref() |> inspect()}}"><nav a="{{initial 1}}">{{state.text}}</nav>
+    <%= if state.wide do %><main>{{page}}</main>{{state.icon}}<% else %>{{page}}<% end %>
+    {{for row <- state.rows, do: bold(row)}}</body>
+    """
+  end
+
+  test "a new initial value does not change a document" do
+    [old, new] =
+      for nonce <- [1, 2],
+          do: parts(~HTML|<body><script nonce="{{initial nonce}}"></script>{{3}}|)
+
+    assert Changes.document_changes(Changes.document_version(old), new) == {[], new}
+  end
+
+  test "a document with places needs the tags of its parts" do
+    page = {:safe, [{:page, []}]}
+    html = fn template -> Changes.document_html(parts(template), "page") end
+    assert html.(~HTML|<title>a</title>{{page}}|) == "<title>a</title>page"
+    head = ~HTML|<HEAD><title>{{1}}</title></HEAD>|
+    assert html.(~HTML|{{head}}<body a>{{page}}|) =~ ~s(<?start name="document.1">)
+
+    for template <- [~HTML|{{head}}{{page}}|, ~HTML|<header></header><body>{{1}}{{page}}|],
+        do: assert_raise(ArgumentError, ~r/<head> and <body>/, fn -> html.(template) end)
+  end
+
+  test "a version of a user is no version" do
+    for version <- ["", "1", "1.2", "1.2.3", "1.2.3.4.5"],
+        do: assert(Changes.versions(version) == {"", ""})
+
+    assert Changes.versions("1.2.3.4") == {"1.2", "3.4"}
   end
 
   test "a page of a different application is new" do
@@ -198,7 +352,7 @@ defmodule ARIA.TemplateTest do
       """)
     end
 
-    version = Changes.version(page.([], 1))
+    version = version(page.([], 1))
     html = IO.iodata_to_binary(Changes.changes_since(version, page.(["a"], 2)))
 
     assert for([_all, name] <- Regex.scan(~r/<template for="(.*?)">/, html), do: name) == [

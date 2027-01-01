@@ -16,36 +16,42 @@ defmodule ARIA.Template.HEEx do
   @component Phoenix.LiveView.Component
 
   def parts(%{__struct__: @rendered, dynamic: values} = template),
-    do: template |> texts() |> parts(values.(false), 0)
+    do: template |> plan() |> elem(0) |> parts(values.(false))
 
-  # A text, and the value after it. The last text has no value.
-  defp parts([{text, nil}], [], _places), do: text(text, [])
+  # An item of a loop has no elements. An item that is only a component does not need two
+  # places.
+  defp item_parts([{:place, _name}], [%{__struct__: @rendered, dynamic: values} = component]),
+    do: component |> plan() |> elem(1) |> item_parts(values.(false))
 
-  defp parts([{text, :flat} | texts], [value | values], places),
-    do: text(text, [Engine.flat(value(value)) | parts(texts, values, places)])
+  defp item_parts(plan, values), do: parts(plan, values)
 
-  defp parts([{text, :place} | texts], [value | values], places) do
-    place = Engine.place(Integer.to_string(places + 1), value(value))
-    text(text, [place | parts(texts, values, places + 1)])
+  # Puts the values in the plan of a template.
+  defp parts(plan, values) do
+    {parts, []} = fill(plan, values)
+    parts
   end
 
-  defp text("", parts), do: parts
-  defp text(text, parts), do: [text | parts]
+  defp fill(plan, values), do: Enum.map_reduce(plan, values, &fill_part/2)
+
+  defp fill_part({:place, name}, [value | values]), do: {Engine.place(name, value(value)), values}
+  defp fill_part(:value, [value | values]), do: {Engine.flat(value(value)), values}
+
+  defp fill_part({:element, name, plan}, values) do
+    {parts, values} = fill(plan, values)
+    own = for {:value, part} <- Enum.zip(plan, parts), do: part
+    {Engine.element(name, parts, own), values}
+  end
+
+  defp fill_part(text, values), do: {text, values}
 
   defp value(%{__struct__: @rendered} = template), do: template
 
   # The items of `:for`. The name of an item is its `:key`, or the `id` of its first element.
   defp value(%{__struct__: @comprehension, entries: items, has_key?: key?} = template) do
-    texts = texts(template)
+    {_elements, plan} = plan(template)
 
     for {key, _variables, values} <- items do
-      # An item that is only a component does not need two places.
-      parts =
-        case parts(texts, values.(%{}, false), 0) do
-          [{:place, _name, parts}] -> List.wrap(parts)
-          parts -> parts
-        end
-
+      parts = item_parts(plan, values.(%{}, false))
       {:safe, [{:id, if(key?, do: key(key), else: id(parts))} | parts]}
     end
   end
@@ -73,6 +79,8 @@ defmodule ARIA.Template.HEEx do
   defp parts?(part), do: is_tuple(part)
 
   # Two templates can be in one value: the places get new names.
+  defp rename([{:elements, parts} | _flat], places), do: rename(parts.(), places)
+
   defp rename([head | tail], places) do
     {head, places} = rename(head, places)
     {tail, places} = rename(tail, places)
@@ -86,25 +94,50 @@ defmodule ARIA.Template.HEEx do
   defp rename(part, places), do: {part, places}
 
   # The texts of a template do not change: its fingerprint is their name. A persistent term
-  # keeps them. The number of the templates is the limit for its size.
-  defp texts(%{static: texts, fingerprint: fingerprint}) do
+  # keeps the two plans of a template, with the elements and with none. The number of the
+  # templates is the limit for its size.
+  defp plan(%{static: texts, fingerprint: fingerprint}) do
     key = {__MODULE__, fingerprint}
 
     with nil <- :persistent_term.get(key, nil) do
-      kinds = kinds(texts)
-      :persistent_term.put(key, kinds)
-      kinds
+      plan = make_plan(texts)
+      :persistent_term.put(key, plan)
+      plan
     end
   end
 
-  # Each text, with the kind of the value after it. In these texts, `{{` is usual text.
-  defp kinds(texts) do
-    {kinds, _where} =
-      Enum.map_reduce(texts, {:text, 0}, fn text, where ->
-        {_parts, where} = text |> String.replace("{{", "  ") |> Values.parse(where, 1, "")
-        {{text, Values.kind(where)}, where}
+  # The texts, and the kind of each value between them.
+  defp make_plan(texts) do
+    {state, _where} =
+      texts
+      |> Enum.intersperse(:value)
+      |> Enum.reduce({%{parts: [], places: 0}, {:text, 0}}, fn
+        :value, {state, where} ->
+          {value(Values.kind(where), state), where}
+
+        # In these texts, `{{` is usual text.
+        text, {state, where} ->
+          {found, where} = text |> String.replace("{{", "\0") |> Values.parse(where, 1, "")
+          {Enum.reduce(found, state, &Values.add/2), where}
       end)
 
-    List.update_at(kinds, -1, fn {text, _kind} -> {text, nil} end)
+    plan = state |> Values.parts() |> texts()
+    {plan, Values.flat(plan)}
   end
+
+  defp texts(plan) do
+    Enum.map(plan, fn
+      text when is_binary(text) -> String.replace(text, "\0", "{{")
+      {:element, name, plan} -> {:element, name, texts(plan)}
+      part -> part
+    end)
+  end
+
+  defp value(:place, state) do
+    places = state.places + 1
+    Values.add({:place, Integer.to_string(places)}, %{state | places: places})
+  end
+
+  # LiveView made HTML of each value.
+  defp value(_kind, state), do: Values.add(:value, Values.mark(state))
 end

@@ -29,14 +29,22 @@ defmodule ARIA.Template do
   In a comment, and in the elements `<script>` and `<style>`, `{{` is usual text. In
   a different place, write `{&lbrace;` for this text. One brace is always usual text.
 
+  A script with data is different: with `type="application/ld+json"`, or a different type of
+  JSON, each value becomes JSON. Write no quotes around it:
+
+      <script type="application/ld+json">
+        {"@type": "Product", "name": {{product.name}}, "offers": {{offers}}}
+      </script>
+
   ## The changes of a page
 
-  `ARIA.Live` compares two versions of a page, and sends only the places that are
-  different. A template needs no mark for this:
+  `ARIA.Live` compares two versions of a page and of its document, and sends only the places
+  that are different. A template needs no mark for this:
 
     * Each value in text is a place, and each condition and loop.
-    * A value in an attribute is not a place: the smallest place around it changes. This is
-      also true in `<title>`, `<textarea>`, `<svg>`, `<math>`, and a shadow root.
+    * Each element with a value in an attribute is a place. An element that has only text,
+      such as `<title>`, and all of `<svg>` or `<math>`, is a place when it has a value. For
+      a shadow root, the place is the element that has it.
     * Each item of a loop is a place. Its name is the `id` of its first element:
 
           <%= for product <- products do %>
@@ -44,14 +52,19 @@ defmodule ARIA.Template do
           <% end %>
 
       With no `id`, the name is the number of the item. To remove an item then changes
-      each item after it.
+      each item after it. A value in an attribute of an item changes all the item.
 
-  A change replaces all the HTML of its place, with the text that the user typed in it. Put
-  a component around a value in an attribute to make its change smaller.
+  A change replaces all the HTML of its place, with the text that the user typed in it. For
+  example, `<form class="{{class}}">` is one place: a different class makes a new form.
+  A component, or a condition, makes a smaller place in an item.
 
-  A marker of HTML is at the start and at the end of each place. Write `<tbody>` in
-  a table: a browser adds this element if it is not there, and the two markers are then in
-  different elements.
+  A marker of HTML is at the start and at the end of each place. The two must be in the
+  same element:
+
+    * Write the end tag of an element with a value in its tag. If there is no end tag, the
+      element around it changes.
+    * Write `<tbody>` in a table: a browser adds this element if it is not there.
+    * Put complete elements in a condition.
   """
 
   alias ARIA.Template.Engine
@@ -83,10 +96,9 @@ defmodule ARIA.Template do
 
   @doc "The HTML of a template as iodata, with no markers of its places."
   def to_iodata({:safe, parts}), do: to_iodata(parts)
-  def to_iodata({:place, _name, parts}), do: to_iodata(parts)
-  def to_iodata({:list, _name, items}), do: to_iodata(items)
+  def to_iodata({_kind, _name, parts}), do: to_iodata(parts)
   def to_iodata({:initial, value}), do: to_iodata(Engine.flat(value))
-  def to_iodata({:id, _parts}), do: []
+  def to_iodata({kind, _parts}) when kind in [:id, :page, :elements], do: []
   def to_iodata(parts) when is_list(parts), do: Enum.map(parts, &to_iodata/1)
   def to_iodata(text) when is_binary(text), do: text
   def to_iodata(template), do: template |> Engine.parts() |> to_iodata()

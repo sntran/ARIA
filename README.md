@@ -111,6 +111,33 @@ end
 A link from one page to a different page keeps the process and the stream. The browser
 gets only the new content.
 
+## The document
+
+The values of the document change as the values of the page, with no load: the title, the
+icon, the data of a search engine, or the active link of a menu.
+
+```elixir
+@impl ARIA.Live
+def document(product, page) do
+  ~HTML"""
+  <!doctype html>
+  <html lang="en">
+    <head>
+      <title>{{product.name}}</title>
+      <link rel="icon" href="/icons/{{product.status}}.svg">
+      <script type="application/ld+json">
+        {"@context": "https://schema.org", "@type": "Product", "name": {{product.name}}}
+      </script>
+    </head>
+    <body>{{page}}</body>
+  </html>
+  """
+end
+```
+
+Pages can have different documents. The browser loads a page only when the HTML around
+the values is different.
+
 ## The changes of other users
 
 A page names its channels. Each message of a `Web.BroadcastChannel` with this name makes

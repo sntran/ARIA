@@ -3,29 +3,30 @@
 // link as a request. The specification is `tla/LivePage.tla`.
 
 const live = document.querySelector("aria-live");
-const layout = live.getAttribute("document");
 let version = live.getAttribute("version"), url = new URL(location);
 let stream, page, opened, connected = false, delay = 0, visited;
 let changes = Promise.resolve(), requests = Promise.resolve();
 
+// The third part of a version is the document around the page, with no places.
+const frame = (version) => version.split(".")[2];
+
 live.style.display = "contents";
 
 // A stream of events for the current URL. Its first event has the name of the page on the
-// server, and the hash of the document around the page.
+// server, and the version of the page there.
 function connect() {
   opened?.();
   page = new Promise((resolve) => (opened = resolve));
   const source = stream = new EventSource(address());
   const first = delay === 0 && !connected;
   source.addEventListener("page", ({ data }) => {
-    const [name, hash] = data.split(" ");
+    const [name, current] = data.split(" ");
     // The server has a new version of the application.
-    if (!first && hash !== layout) return location.reload();
+    if (!first && frame(current) !== frame(version)) return location.reload();
     opened(name);
     connected = true;
     delay = 0;
   });
-  source.addEventListener("title", ({ data }) => change(() => (document.querySelector("title").innerHTML = data)));
   source.addEventListener("url", ({ data }) => change(() => visited?.(data)));
   source.onmessage = ({ data, lastEventId }) => change(async () => {
     const { activeElement } = document;
@@ -80,8 +81,9 @@ const send = (body) => {
   request(() => submit(href, body)).catch(reportError);
 };
 
-// The fields of a form, with the button of the click. With no connection, or for a form
-// of a different URL, the browser sends the form as usual.
+// The fields of a form, with the button of the click. The form can also be in the document
+// around the page. With no connection, or for a form of a different URL, the browser sends
+// the form as usual.
 document.addEventListener("submit", (event) => {
   const { target: form, submitter } = event;
   if (!connected || !here(form, "post", submitter)) return;
@@ -96,15 +98,14 @@ document.addEventListener("submit", (event) => {
 function here(form, method, submitter) {
   const attribute = (name) => submitter?.getAttribute("form" + name) ?? form.getAttribute(name);
   const { origin, pathname, search } = new URL(attribute("action") ?? "", url);
-  return live.contains(form) && (attribute("method") ?? "get").toLowerCase() === method
+  return (attribute("method") ?? "get").toLowerCase() === method
     && origin === url.origin && pathname === url.pathname && ["", url.search].includes(search);
 }
 
 // `<button command="--more" commandfor="stock" value="3">` sends the same fields as the
 // button of a form `<button name="more" value="3">`.
 document.addEventListener("command", ({ command, source }) => {
-  if (!command.startsWith("--") || !live.contains(source)) return;
-  send(new URLSearchParams({ [command.slice(2)]: source.value ?? "" }));
+  if (command.startsWith("--")) send(new URLSearchParams({ [command.slice(2)]: source.value ?? "" }));
 }, true);
 
 // This event comes for each link and search of the page, and for the buttons Back and
@@ -135,8 +136,16 @@ async function visit({ destination, signal }, path) {
   });
   await shown;
   if (signal.aborted) return;
-  for (const field of live.querySelectorAll("form:not([method=post]) input"))
-    field.value = url.searchParams.get(field.name) ?? "";
+  for (const form of document.forms) if (here(form, "get")) fill(form.elements);
+}
+
+// The fields of a search have the values of the URL.
+function fill(fields) {
+  for (const field of fields) {
+    const values = url.searchParams.getAll(field.name);
+    if (["checkbox", "radio"].includes(field.type)) field.checked = values.includes(field.value);
+    else if (field.matches("input[name], textarea[name]")) field.value = values[0] ?? "";
+  }
 }
 
 // A form with the method GET is a search: each key changes it, and the URL.
@@ -147,13 +156,15 @@ document.addEventListener("input", ({ target: { form } }) => {
 });
 
 function patch(html) {
-  if ("streamAppendHTMLUnsafe" in live) {
-    // The HTML parser puts the content of each `<template for>` in its place.
-    const writer = live.streamAppendHTMLUnsafe().getWriter();
+  const { body } = document;
+  if ("streamAppendHTMLUnsafe" in body) {
+    // The HTML parser puts the content of each `<template for>` in its place. In the body,
+    // it also finds the places of `<head>`.
+    const writer = body.streamAppendHTMLUnsafe().getWriter();
     writer.write(html);
     return writer.close().then(() => {
       // A template whose place is not in this page stays at the end.
-      for (const template of live.querySelectorAll(":scope > template[for]")) missing(template);
+      for (const template of body.querySelectorAll(":scope > template[for]")) missing(template);
     });
   } else {
     const templates = document.createElement("template");
@@ -193,7 +204,7 @@ function missing(template) {
 // do the same steps as the HTML parser.
 function replace(template) {
   const name = `name="${template.getAttribute("for")}"`;
-  const nodes = document.createTreeWalker(live, NodeFilter.SHOW_COMMENT | NodeFilter.SHOW_PROCESSING_INSTRUCTION);
+  const nodes = document.createTreeWalker(document, NodeFilter.SHOW_COMMENT | NodeFilter.SHOW_PROCESSING_INSTRUCTION);
   while (nodes.nextNode()) {
     const first = nodes.currentNode;
     if (!marker(first).includes(name)) continue;

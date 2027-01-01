@@ -168,9 +168,9 @@ defmodule ARIA.TLA.LivePageConformanceTest do
   # The real page
 
   defp page(url, data) do
-    ~s(<title>Page 0</title><aria-live>) <>
+    ~s(<head><?start name="document.1"><title>Page #{url}</title><?end></head><body><aria-live>) <>
       ~s(<?start name="page"><?start name="1">#{url}<?end> ) <>
-      ~s(<?start name="2">#{data}<?end><?end></aria-live>)
+      ~s(<?start name="2">#{data}<?end><?end></aria-live></body>)
   end
 
   # The first chunk has the name of the page, also when the page of the browser is current.
@@ -183,11 +183,12 @@ defmodule ARIA.TLA.LivePageConformanceTest do
 
     run = read(Map.put(run, :reader, ReadableStream.get_reader(response.body)))
     assert_receive {:chunk, text}
-    [_, name] = Regex.run(~r/^event: page\ndata: (\S+) \d+\n/, text)
+    [_, name] = Regex.run(~r/^event: page\ndata: (\S+) [\d.]+\n/, text)
     [page] = :pg.get_members(Page, name)
 
     run = run |> actions(["Connect"]) |> actions(["Ask"]) |> Map.merge(%{name: name, page: page})
     same = SpecModel.get(run.model, "chunk") == []
+    assert same == not (text =~ ~r/^id: /m)
     run = show(run, text)
     if same, do: read(run), else: run |> actions(["Apply"]) |> read() |> actions(["Ask"])
   end

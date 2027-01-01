@@ -103,9 +103,9 @@ defmodule ARIA.Template.ValuesTest do
     {texts, values} = Enum.split_with(parts, &is_binary/1)
 
     code =
-      for value <- values do
+      for value <- values, elem(value, 0) not in [:open, :close] do
         case value do
-          {kind, value} when kind in [:place, :flat] -> Macro.to_string(value)
+          {kind, value} when kind in [:place, :flat, :json] -> Macro.to_string(value)
           {:attribute, " b", value} -> Macro.to_string(value)
         end
       end
@@ -124,7 +124,9 @@ defmodule ARIA.Template.ValuesTest do
           {"<h{{1}}>", 3},
           {"<a\nb={{1}}2>", 4},
           {"<a b={{1}}{{2}}>", 3},
-          {"{{1}}<% a = 1 %>\n{{1 2}}", 4}
+          {"{{1}}<% a = 1 %>\n{{1 2}}", 4},
+          {~S(<script type="application/json">
+["\"{{1}}"]</script>), 4}
         ] do
       error = catch_error(compile(text))
       assert %CompileError{line: ^line} = error

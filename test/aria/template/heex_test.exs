@@ -9,6 +9,8 @@ defmodule ARIA.Test.Components do
   def button(assigns),
     do: ~H|<button class={["button", @class]} {@rest}>{render_slot(@inner_block)}</button>|
 
+  def pair(assigns), do: ~H|<b class={@a}>{@a}</b><i class={@a}></i>|
+
   attr(:row, :map, required: true)
   attr(:id, :string, default: nil)
   slot(:cell)
@@ -108,17 +110,21 @@ defmodule ARIA.Template.HEExTest do
   defp change(name, html),
     do: ~s(<template for="#{name}"><?start name="#{name}">#{html}<?end></template>)
 
-  test "a value in text is a place, and the other values change the place around them" do
+  test "a value in text is a place, and for the other values, the element around them" do
     assigns = Map.new(one: 1, no: nil, class: "a", text: "<b>")
 
     for {template, html} <- [
           {~H|<b>{@one}</b><%= @text %>|, "<b>[1:1]</b>[2:&lt;b&gt;]"},
           {~H|<b class={@class} id={@no} title={@text}>{@no}</b>|,
            ~s(<b class="a" title="&lt;b&gt;">[1:]</b>)},
+          {~H|{@one}<b class={@class}>{@no}</b><input disabled={@one == 1}>|,
+           ~s([1:1][3:<b class="a">[2:]</b>][4:<input disabled>])},
+          {~H|<script type="application/ld+json"><%= raw(~s({"a": 1})) %></script>{@one}|,
+           ~s([1:<script type="application/ld+json">{"a": 1}</script>][2:1])},
           {~H|<title>{@one}</title><textarea>{@one}</textarea>{@one}|,
-           "<title>1</title><textarea>1</textarea>[1:1]"},
+           "[1:<title>1</title>][2:<textarea>1</textarea>][3:1]"},
           {~H|<svg><text>{@one}</text></svg><i :if={@no}>{@one}</i><i :if={@one}>{@one}</i>|,
-           "<svg><text>1</text></svg>[1:][2:<i>[2.1:1]</i>]"},
+           "[1:<svg><text>1</text></svg>][2:][3:<i>[3.1:1]</i>]"},
           {~H|<p phx-no-curly-interpolation>{{1 2}}</p>{@one}|, "<p>{{1 2}}</p>[1:1]"},
           {~H|<.button name="a" disabled>Add {@one}</.button>|,
            ~s([1:<button class="button " disabled name="a">[1.1:Add [1.1.1:1]]</button>])},
@@ -154,6 +160,18 @@ defmodule ARIA.Template.HEExTest do
            ]
 
     assert places(~H"<ul><li :for={_ <- []} /></ul>") == "<ul>[1:[1-last]]</ul>"
+
+    # An element of an item is in the place of the item.
+    assigns = %{one: 1}
+
+    assert places(~H|<ul><li :for={_ <- [1]}><a b={@one}>{@one}</a>{@one}</li></ul>|) ==
+             ~s(<ul>[1:[1.1:<li><a b="1">[1.1.1:1]</a>[1.1.3:1]</li>][1-last]]</ul>)
+
+    assert places(~H|<ul><.pair :for={_ <- [1]} a={@one} /></ul>|) ==
+             ~s(<ul>[1:[1.1:<b class="1">[1.1.1:1]</b><i class="1"></i>][1-last]]</ul>)
+
+    assert places(~H|<p>{@one}<.pair a={@one} /></p>|) ==
+             ~s(<p>[1:1][2:[2.2:<b class="1">[2.1:1]</b>][2.3:<i class="1"></i>]]</p>)
   end
 
   test "an initial value does not change the page" do
@@ -175,6 +193,13 @@ defmodule ARIA.Template.HEExTest do
     assert places(~HTML|<p title="{{~H"{@one}"}}">|) == ~s(<p title="1">)
 
     assert IO.iodata_to_binary(to_iodata(~H"<p>{@bold}</p>")) == "<p><b>1</b></p>"
+
+    # The elements of a component.
+    assigns = %{link: ~HTML|{{1}}<a b="{{2}}"></a>|}
+    link = fn name -> ~s([1.#{name}:1][1.#{name + 1}:<a b="2"></a>]) end
+    assert places(~H"<p>{@link}</p>") == "<p>[1:#{link.(1)}]</p>"
+    assert places(~H"<p>{[@link, @link]}</p>") == "<p>[1:#{link.(1)}#{link.(3)}]</p>"
+    assert places(~H"<svg>{@link}</svg>") == ~s(<svg>1<a b="2"></a></svg>)
   end
 
   test "a component with a process of LiveView has a clear error" do
@@ -188,7 +213,8 @@ defmodule ARIA.Template.HEExTest do
       [old, new] = for state <- [old, new], do: parts(page(state))
       [old_html, new_html] = for page <- [old, new], do: IO.iodata_to_binary(Changes.html(page))
       assert Patch.apply(old_html, Changes.changes(old, new)) == new_html
-      assert Patch.apply(old_html, Changes.changes_since(Changes.version(old), new)) == new_html
+      version = old |> Changes.version("") |> String.trim_trailing(".")
+      assert Patch.apply(old_html, Changes.changes_since(version, new)) == new_html
       assert IO.iodata_to_binary(Changes.changes(new, new)) == ""
 
       names = for [_all, name] <- Regex.scan(~r/<\?\w+ name="(.*?)">/, new_html), do: name
@@ -200,7 +226,7 @@ defmodule ARIA.Template.HEExTest do
     check all(state <- state(), state.rows != []) do
       for {row, index} <- Enum.with_index(state.rows) do
         new = %{state | rows: List.replace_at(state.rows, index, %{row | count: 9})}
-        assert changes(page(state), page(new)) == change("2.row-#{row.id}.1.1.1", 9)
+        assert changes(page(state), page(new)) == change("3.row-#{row.id}.1.1.1", 9)
       end
     end
   end
@@ -249,20 +275,21 @@ defmodule ARIA.Template.HEExTest do
 
   test "a page and its document" do
     html = HEExPage.call(conn(:get, "/"), []).resp_body
-    assert html =~ ~r{<title[^>]*>Count 1 - Shop</title>}
+    assert html =~ ~r{name="document[\d.]+">\s*<title[^>]*>Count 1 - Shop</title>}
     assert html =~ ~r{<output><\?start name="[\d.]+">1<\?end></output>}
-    assert html =~ ~r{<body><aria-live version="[\d.]+" document="\d+"><\?start name="page">}
+    assert html =~ ~r{<body><aria-live version="[\d.]+"><\?start name="page">}
 
     html = HEExPage.call(conn(:post, "/", %{"add" => "2"}), []).resp_body
     assert html =~ ~r{<output><\?start name="[\d.]+">3<\?end></output>}
 
     # A different title is not a different document.
-    [{one, hash}, {two, hash}] =
-      for count <- [1, 2] do
-        state = %{count: count, id: nil, title: "Count"}
-        HEExPage |> ARIA.Live.document(state) |> elem(0) |> Changes.document()
-      end
+    [one, two] =
+      for count <- [1, 2],
+          do: HEExPage |> ARIA.Live.document(%{count: count, title: "Count"}) |> elem(0)
 
-    assert {String.trim(one), String.trim(two)} == {"Count 1 - Shop", "Count 2 - Shop"}
+    {changes, ^two} = Changes.document_changes(one, two)
+
+    assert IO.iodata_to_binary(changes) =~
+             ~r{^<template for="document[^>]*><[^>]*>\s*<title[^>]*>Count 2 - Shop}
   end
 end

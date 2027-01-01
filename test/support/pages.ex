@@ -45,7 +45,8 @@ defmodule ARIA.Test.Counter do
   def render(url), do: ~HTML|{{url}} {{data()}}|
 
   @impl ARIA.Live
-  def document(url, page), do: ~HTML|<title>Page {{url}}</title>{{page}}|
+  def document(url, page),
+    do: ~HTML|<head><title>Page {{url}}</title></head><body>{{page}}</body>|
 end
 
 defmodule ARIA.Test.Patch do

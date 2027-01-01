@@ -63,8 +63,42 @@ defmodule ARIA.Live do
   script comes from the URL of the page with the query `?aria-script=`. The browser keeps
   it until the library changes. A `Content-Security-Policy` needs `script-src 'self'`.
 
-  A link to a different page of `ARIA.Live` keeps the process and the stream, when the
-  document around the two pages is the same. A link to a different URL loads it.
+  ## The document
+
+  The values in `c:document/2` change too, in the same way: the title, a `<link rel="icon">`,
+  a `<meta>`, the data of a search engine, the active link of a menu, and a number in the
+  header:
+
+      def document(state, page) do
+        ~HTML\"\"\"
+        <!doctype html>
+        <html lang="en">
+          <head>
+            <title>{{state.name}}</title>
+            <link rel="icon" href="/icons/{{state.status}}.svg">
+            <script type="application/ld+json">{{data(state)}}</script>
+          </head>
+          <body>
+            <nav>{{menu(state)}}</nav>
+            <main>{{page}}</main>
+          </body>
+        </html>
+        \"\"\"
+      end
+
+  Each page selects its document: it can be a function of a different module. A link to
+  a different page of `ARIA.Live` keeps the process and the stream when only the values are
+  different. When the HTML around them is different, for example in a different document for
+  the pages of an administrator, or when the link goes to a different handler, the browser loads
+  the page. Each link is a request to the router, thus the plugs of its route do their work.
+
+  Two parts of a document change only when the browser loads a page:
+
+    * a value in the tags `<html>`, `<head>`, and `<body>`;
+    * a condition around the page.
+
+  Write the tags `<head>` and `<body>` in a document that has values. A browser does not run
+  a script that a change adds.
 
   Each open page has a connection. With HTTP/1.1, a browser makes at most six connections
   to a server: use HTTP/2 when a user opens many pages. A server that stops waits for its
@@ -156,7 +190,7 @@ defmodule ARIA.Live do
 
   @doc """
   The document around the page. `page` is the element `<aria-live>` with the content of
-  `c:render/1`, and the script.
+  `c:render/1`, and the script. The values of the document change too: see the module.
   """
   @callback document(state(), page :: Template.t()) :: Template.t()
 
@@ -228,7 +262,7 @@ defmodule ARIA.Live do
     cond do
       header(request, "accept") == "text/event-stream" ->
         {url, version} = version(context.url)
-        Page.open(module, %{context | url: url}, version)
+        Page.open(module, %{context | url: url}, Changes.versions(version))
 
       page != nil ->
         status(Page.show(page, module, context))
@@ -315,18 +349,14 @@ defmodule ARIA.Live do
 
   defp html(module, state) do
     {document, page} = document(module, state)
-    {_title, hash} = Changes.document(document)
 
-    element =
-      Template.raw([
-        ~s(<aria-live version="#{Changes.version(page)}" document="#{hash}">),
-        Changes.html(page),
-        ~s(</aria-live><script type="module" src="#{@script_url}"></script>)
-      ])
+    element = [
+      ~s(<aria-live version="#{Changes.version(page, document)}">),
+      Changes.html(page),
+      ~s(</aria-live><script type="module" src="#{@script_url}"></script>)
+    ]
 
-    html = state |> module.document(element) |> Template.to_iodata() |> IO.iodata_to_binary()
-
-    Response.new(html,
+    Response.new(Changes.document_html(document, element),
       headers: %{
         "content-type" => "text/html; charset=utf-8",
         "cache-control" => "no-store",
@@ -345,10 +375,11 @@ defmodule ARIA.Live do
   end
 
   @doc false
-  # The document with no page, and the parts of the page.
-  def document(module, state),
-    do:
-      {Engine.parts(module.document(state, Template.raw(""))), Engine.parts(module.render(state))}
+  # The parts of the document, and the parts of the page.
+  def document(module, state) do
+    page = {:safe, [{:page, []}]}
+    {Engine.parts(module.document(state, page)), Engine.parts(module.render(state))}
+  end
 
   defp status(status),
     do: Response.new(nil, status: status, headers: %{"cache-control" => "no-store"})

@@ -5,8 +5,8 @@ all open pages.
 
 - `lib/shop.ex`: the routes.
 - `lib/shop/list.ex`: a page with a list, a search, and two forms.
-- `lib/shop/product.ex`: a page with commands, and a component with a declarative shadow
-  root.
+- `lib/shop/product.ex`: a page with commands, a component with a declarative shadow root,
+  and the data for a search engine, which changes with the page.
 - `lib/shop/products.ex`: the data, in the memory of one process.
 
 ## On this computer

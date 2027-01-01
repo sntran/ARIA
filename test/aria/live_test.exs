@@ -143,15 +143,18 @@ defmodule ARIA.LiveTest do
   test "a click changes each open page", %{url: url} do
     list = open(url <> "/products", :list)
     _product = open(url <> "/products/1", :product)
-    assert_receive {:list, "title", "Products"}
     assert_receive {:list, "url", "/products"}
-    assert_receive {:product, "title", "Green tea"}
+    assert_receive {:product, "url", "/products/1"}
     refute_received {_tag, "change", _html}
 
     assert {204, ""} = post(url <> "/products", %{"more" => "1"}, list.headers)
-    [stock_1, stock] = for name <- ["1.product-1.2", "1.2"], do: change(name, 6)
-    assert_receive {:list, "change", ^stock_1}
-    assert_receive {:product, "change", ^stock}
+    stock = change("2.product-1.3", 6)
+    assert_receive {:list, "change", ^stock}
+
+    # The document of a product has the number too.
+    assert_receive {:product, "change", html}
+    assert html =~ "<title>Green tea (6)</title>" and html =~ ~s("value": 6})
+    assert String.ends_with?(html, "</script>\n<?end></template>" <> change("1.2", 6))
   end
 
   test "the error of a form is only in its page, and goes away", %{url: url} do
@@ -159,19 +162,18 @@ defmodule ARIA.LiveTest do
     page = open(url, :a)
     _other = open(url, :b)
     assert {204, ""} = post(url, %{"action" => "add", "name" => ""}, page.headers)
-    error = change("2", "Write a name.")
+    error = change("3", "Write a name.")
     assert_receive {:a, "change", ^error}
     assert {204, ""} = post(url, %{"action" => "add", "name" => "<b>\r\n1\r2\n3"}, page.headers)
     assert_receive {:a, "change", html}
-    assert html =~ change("2", "") and html =~ "&#60;b&#62;\n1\n2\n3<?end>?"
+    assert html =~ change("3", "") and html =~ "&#60;b&#62;\n1\n2\n3<?end>?"
     assert_receive {:b, "change", html}
-    assert html =~ "&#60;b&#62;" and not (html =~ ~s(for="2"))
+    assert html =~ "&#60;b&#62;" and not (html =~ ~s(for="3"))
   end
 
   test "a link shows a different page in the same stream", %{url: url} do
     page = open(url <> "/products", :a)
     show = fn path -> request(url <> path, headers: page.headers) |> elem(0) end
-    assert {"title", "Products"} = next(:a)
     assert {"url", "/products"} = next(:a)
     assert show.("/products?q=TEA%20") == 204
     assert_receive {:a, "change", rows}
@@ -180,15 +182,25 @@ defmodule ARIA.LiveTest do
 
     # The URL is the last event: the browser then shows its page.
     assert show.("/products/2") == 204
-    assert {"title", "Black tea"} = next(:a)
     assert {"change", html} = next(:a)
-    assert html =~ ~r/^<template for="page">.*<h1 slot="title"><\?start name="1.1">Black tea/s
+    assert ~s(<template for="document.1"><?start name="document.1">) <> html = html
+
+    assert html =~
+             ~r/^<title>Black tea.*<template for="page">.*<h1 slot="title"><\?start name="1.1">Black tea/s
+
     assert {"url", "/products/2"} = next(:a)
 
     # The form goes to the new page.
     assert {204, ""} = post(url <> "/products/2", %{"less" => "2"}, page.headers)
     assert_receive {:a, "change", html}
-    assert html == change("1.2", 3)
+    assert String.ends_with?(html, change("1.2", 3))
+
+    # A change has the document only when it is different.
+    assert show.("/products") == 204
+    assert_receive {:a, "change", ~s(<template for="document.1">) <> _html}
+    assert show.("/products?q=tea") == 204
+    assert_receive {:a, "change", html}
+    refute html =~ "document"
 
     # A page with a different document, and a URL that is no page.
     assert show.("/echo/1") == 205
@@ -199,11 +211,11 @@ defmodule ARIA.LiveTest do
   test "an old page gets each place, and a page of an old application is new", %{url: url} do
     {200, html, headers} = request(url <> "/products")
     assert Headers.get(headers, "vary") =~ "accept, aria-live"
-    [_, shape] = Regex.run(~r/version="(\d+)\./, html)
-    open(url <> "/products", :a, shape <> ".1")
-    assert_receive {:a, "change", ~s(<template for="1">) <> places}
-    assert places =~ change("2", "")
-    open(url <> "/products?q=tea", :b, "1.1")
+    [_, page, document] = Regex.run(~r/version="(\d+)\.\d+\.(\d+)\./, html)
+    open(url <> "/products", :a, "#{page}.1.#{document}.1")
+    assert_receive {:a, "change", ~s(<template for="document.1">) <> places}
+    assert places =~ ~s(<template for="2">) and places =~ change("3", "")
+    open(url <> "/products?q=tea", :b, "1.1.1.1")
     assert_receive {:b, "change", ~s(<template for="page">) <> _page}
     assert_receive {:b, "url", "/products?q=tea"}
   end
@@ -212,9 +224,9 @@ defmodule ARIA.LiveTest do
     url = url <> "/products"
     assert {303, ""} = post(url, %{"more" => "1"})
     assert {200, html, _headers} = request(url)
-    assert shows?(html, "1.product-1.2", 6)
+    assert shows?(html, "2.product-1.3", 6)
     assert {200, html} = post(url, %{"action" => "add", "name" => ""})
-    assert shows?(html, "2", "Write a name.")
+    assert shows?(html, "3", "Write a name.")
     assert {200, "", _headers} = request(url, method: "HEAD")
   end
 
@@ -341,7 +353,7 @@ defmodule ARIA.LiveTest do
     context = %{request: nil, url: Web.URL.new("http://localhost/"), params: %{}, assigns: %{}}
     owner = spawn(fn -> :ok end)
     until(fn -> not Process.alive?(owner) end)
-    {:ok, process} = GenServer.start(Page, {"early", owner, Text, context, ""})
+    {:ok, process} = GenServer.start(Page, {"early", owner, Text, context, {"", ""}})
     monitor = Process.monitor(process)
     assert_receive {:DOWN, ^monitor, :process, _process, reason}
     assert reason in [:normal, :noproc]
