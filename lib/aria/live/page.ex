@@ -203,10 +203,10 @@ defmodule ARIA.Live.Page do
        # The URL of the state.
        path: path(context.url),
        # The document and the page of the browser, with their version. After a new connection,
-       # the two can be only versions.
+       # the two can be only versions. A new process has no version: each one is different.
        document: "",
        base: "",
-       version: "",
+       version: nil,
        channels: %{},
        # The stream: the monitor of its request, and the call that waits for a text.
        stream: nil,

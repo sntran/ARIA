@@ -552,6 +552,14 @@ defmodule ARIA.LiveTest do
     end
   end
 
+  test "a program with no page before gets the full page of its URL as the first event" do
+    init = [headers: %{"accept" => "text/event-stream"}]
+    response = Live.fetch(Echo, Web.Request.new("http://localhost/?q=tea", init))
+    event = chunk(ReadableStream.get_reader(response.body)).value
+    assert event =~ "event: page\n"
+    assert event =~ ~s(data: <template for="page">) and event =~ "http://localhost/?q=tea"
+  end
+
   test "a page that waits has the parts of a long list in a small form" do
     [one, two] = for _page <- 1..2, do: open_rows(%{})
     base = fn page -> :sys.get_state(page).base end
