@@ -277,7 +277,7 @@ defmodule ARIA.Template.HEExTest do
     html = HEExPage.call(conn(:get, "/"), []).resp_body
     assert html =~ ~r{name="document[\d.]+">\s*<title[^>]*>Count 1 - Shop</title>}
     assert html =~ ~r{<output><\?start name="[\d.]+">1<\?end></output>}
-    assert html =~ ~r{<body><aria-live version="[\d.]+"><\?start name="page">}
+    assert html =~ ~r{<body><aria-live page="[\w-]+/[\d.]+"><\?start name="page">}
 
     html = HEExPage.call(conn(:post, "/", %{"add" => "2"}), []).resp_body
     assert html =~ ~r{<output><\?start name="[\d.]+">3<\?end></output>}

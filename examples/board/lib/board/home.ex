@@ -16,10 +16,9 @@ defmodule Board.Home do
   @all 1_000
 
   @impl ARIA.Live
-  def init(%{request: request, url: url} = context) do
+  def init(%{request: request, url: url}) do
     user = Board.Session.user(request)
-    open = People.open?(context)
-    if open, do: People.enter(user, :board)
+    People.enter(user, :board)
     search = URL.search_params(url)
 
     %{
@@ -27,7 +26,8 @@ defmodule Board.Home do
       query: URLSearchParams.get(search, "q") || "",
       all: URLSearchParams.get(search, "all"),
       note: nil,
-      open: open,
+      # A form with no script (POST) must give the state of the URL again: it does not count.
+      counts: request.method == "GET",
       added: 0
     }
   end
@@ -40,7 +40,7 @@ defmodule Board.Home do
 
   def submit(%{"title" => title}, state) do
     state = run(state, %{"action" => "add", "title" => title})
-    if state.open and state.note == nil, do: %{state | added: state.added + 1}, else: state
+    if state.counts and state.note == nil, do: %{state | added: state.added + 1}, else: state
   end
 
   def submit(%{"move" => move}, state) when is_binary(move) do

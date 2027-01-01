@@ -44,8 +44,14 @@ defmodule BoardTest do
     headers = %{"accept" => "text/event-stream", "cookie" => cookie}
     response = await(fetch(@url <> path, headers: headers, signal: controller.signal))
     reader = ReadableStream.get_reader(response.body)
-    [_all, name] = Regex.run(~r/event: page\ndata: (\S+)/, until(reader, "event: url"))
-    %{reader: reader, name: name, close: fn -> AbortController.abort(controller) end}
+    [_all, name] = Regex.run(~r{id: (.*?)/.*\nevent: page}, until(reader, "event: url"))
+
+    close = fn ->
+      AbortController.abort(controller)
+      get(path <> "?aria-closed=" <> name).status
+    end
+
+    %{reader: reader, name: name, close: close}
   end
 
   defp until(reader, text, read \\ "") do
@@ -56,6 +62,8 @@ defmodule BoardTest do
       until(reader, text, read <> to_string(value))
     end
   end
+
+  defp nobody(place), do: if(People.at(place) != [], do: nobody(place))
 
   defp import_file(name, text) do
     form = %{"file" => File.new([text], name)}
@@ -146,8 +154,13 @@ defmodule BoardTest do
 
     act(%{"action" => "comment", "id" => id, "text" => "Good"})
     until(ann.reader, "Good")
-    ben.close.()
-    ann.close.()
+
+    # A person who closes the page goes out of the list at once, and the next one can edit.
+    assert ann.close.() == 204
+    nobody({:edit, "#{id}"})
+    assert post("/tickets/#{id}", %{"edit" => "1"}, "", %{"aria-live" => ben.name}).status == 204
+    assert People.at({:edit, "#{id}"}) == ["Ben"]
+    assert ben.close.() == 204
   end
 
   test "an export is a correct import" do

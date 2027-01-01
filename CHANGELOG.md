@@ -14,5 +14,9 @@ The first version:
 - Components with a declarative shadow root, and no script.
 - A change keeps the focus: it goes to the new element with the same `id`, or to its nearest
   parent with an `id`.
-- A page that changed before its connection keeps the text in its forms.
+- One process for a page: `init/1` runs one time for a page that the user opens.
+- The browser connects again by itself after a lost connection. The process waits 15 seconds
+  for it, thus the state and the typed text stay.
+- The process of a page stops at once when the user closes the page.
+- A page that did no work for 5 seconds uses less memory.
 - A page can use the templates `~H` of Phoenix LiveView, with no dependency on it.

@@ -2,7 +2,7 @@
 
 Accessible Rich Internet Applications for Elixir, with Web Standards. The library
 uses [Web](https://github.com/sntran/web), and works with each server that Plug
-supports. A page needs no build step. It loads one script of 3 KB (compressed), and adds
+supports. A page needs no build step. It loads one script of 4 KB (compressed), and adds
 the tag for it.
 
 | Part | What it does |
@@ -18,7 +18,7 @@ the tag for it.
 defmodule MyApp.Counter do
   use ARIA.Live
 
-  # The first request, a new connection, or a link to this page.
+  # One time for a page that the user opens, and for each link to it.
   @impl ARIA.Live
   def init(%{params: %{"start" => start}}), do: String.to_integer(start)
 
@@ -111,6 +111,16 @@ end
 A link from one page to a different page keeps the process and the stream. The browser
 gets only the new content.
 
+## One process for a page
+
+The request for the HTML starts the process of the page, and the stream of the browser
+connects to the same process. Thus `init/1` runs one time for a page that the user opens.
+
+Server-sent events connect again by themselves, and tell the server the last event that
+came. The process waits 15 seconds for the browser: after a short failure of the network,
+the state, the typed text, and the clicks of that time stay. When the user closes the page,
+the process stops at once.
+
 ## The document
 
 The values of the document change as the values of the page, with no load: the title, the
@@ -177,7 +187,7 @@ classes of Tailwind CSS. Its guide compares each part with LiveView.
 | --- | --- |
 | The values | [`{{value}}` of DOM Parts](https://github.com/WICG/webcomponents/blob/gh-pages/proposals/DOM-Parts-Declarative-Template.md), a proposal |
 | The changes | [`<template for>`](https://github.com/WICG/declarative-partial-updates), with a fallback |
-| Server to browser | [Server-sent events](https://html.spec.whatwg.org/multipage/server-sent-events.html) |
+| Server to browser, and the new connection | [Server-sent events](https://html.spec.whatwg.org/multipage/server-sent-events.html), with `Last-Event-ID` |
 | Browser to server | Forms, and [commands](https://html.spec.whatwg.org/multipage/form-elements.html#attr-button-command) |
 | Links | [Navigation API](https://html.spec.whatwg.org/multipage/nav-history-apis.html#navigation-api) |
 | Components | [Declarative shadow DOM](https://html.spec.whatwg.org/multipage/scripting.html#attr-template-shadowrootmode) |

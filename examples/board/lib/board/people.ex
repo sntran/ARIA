@@ -1,7 +1,8 @@
 defmodule Board.People do
   @moduledoc """
   The people who have a page open, and where they are. The process of each open page is in
-  the list until it stops: also after a fault, or when the connection goes away.
+  the list until it stops: when the browser closes the page, after a fault, or some time
+  after a lost connection.
 
   A place is a term, for example `:board` or `{:ticket, 3}`. Only one person can be in
   a place `{:edit, 3}`.
@@ -10,16 +11,8 @@ defmodule Board.People do
   use GenServer
 
   alias Web.BroadcastChannel
-  alias Web.Headers
 
   def start_link([]), do: GenServer.start_link(__MODULE__, [], name: __MODULE__)
-
-  @doc """
-  Tells if the request opens a page. `c:ARIA.Live.init/1` also runs for the first HTML: that
-  request ends at once, and is not a person who stays.
-  """
-  def open?(%{request: %{headers: headers}}),
-    do: Headers.get(headers, "accept") == "text/event-stream" or Headers.has(headers, "aria-live")
 
   @doc "Puts the calling process in a place. The result is `:ok`, or `{:taken, name}`."
   def enter(name, place), do: GenServer.call(__MODULE__, {:enter, self(), name || "Guest", place})
@@ -35,10 +28,10 @@ defmodule Board.People do
 
   @impl GenServer
   def handle_call({:enter, page, name, place}, _from, pages) do
-    others = Map.delete(pages, page)
+    taken = for {_page, {other, {:edit, _id} = ^place}} <- pages, other != name, do: other
 
-    case Enum.find(others, &match?({_page, {_name, {:edit, _id} = ^place}}, &1)) do
-      {_page, {other, _place}} ->
+    case List.first(taken) do
+      other when other != nil ->
         {:reply, {:taken, other}, pages}
 
       nil ->

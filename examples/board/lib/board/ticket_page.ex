@@ -9,12 +9,13 @@ defmodule Board.TicketPage do
   alias Board.Tickets
 
   @impl ARIA.Live
-  def init(%{request: request, params: %{"id" => id}} = context) do
+  def init(%{request: request, params: %{"id" => id}}) do
     state = %{
       id: id,
       user: Board.Session.user(request),
-      open: People.open?(context),
       form: nil,
+      # A form with no script (POST) must give the state of the URL again: it does not count.
+      counts: request.method == "GET",
       sent: 0,
       note: nil
     }
@@ -41,8 +42,8 @@ defmodule Board.TicketPage do
 
   def submit(%{"cancel" => _}, state), do: close(state)
 
-  # With no script, a person has no place: the version then finds the change of a different
-  # person.
+  # After a lost connection, or with no script, the place can go to the next person. The
+  # version then finds the change of that person.
   def submit(%{"save" => version, "title" => title, "text" => text}, state)
       when is_binary(version) do
     action = %{"action" => "edit", "version" => number(version), "title" => title, "text" => text}
@@ -73,7 +74,7 @@ defmodule Board.TicketPage do
   def submit(_fields, state), do: state
 
   # A new `id` after each comment makes a new form, thus the input is empty.
-  defp sent(%{open: true} = state), do: %{state | sent: state.sent + 1}
+  defp sent(%{counts: true} = state), do: %{state | sent: state.sent + 1}
   defp sent(state), do: state
 
   defp run(state, action),
@@ -84,8 +85,7 @@ defmodule Board.TicketPage do
     %{state | form: nil, note: nil}
   end
 
-  defp enter(%{open: true} = state, place), do: People.enter(state.user, {place, state.id})
-  defp enter(_state, _place), do: :ok
+  defp enter(state, place), do: People.enter(state.user, {place, state.id})
 
   defp number(text) do
     case Integer.parse(text) do

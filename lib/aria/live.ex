@@ -63,6 +63,38 @@ defmodule ARIA.Live do
   script comes from the URL of the page with the query `?aria-script=`. The browser keeps
   it until the library changes. A `Content-Security-Policy` needs `script-src 'self'`.
 
+  ## The process of a page
+
+  The request for the HTML starts the process of the page. It calls `c:init/1`, makes the
+  HTML, and then waits for the stream of the browser. Thus a page that a user opens calls
+  `c:init/1` one time, and reads its data one time.
+
+  When the connection goes away, the browser connects again by itself: this is a part of
+  server-sent events. The process waits 15 seconds for it, and its state stays. The browser
+  then gets the changes of that time in one event. A click or a link in that time goes to
+  the server after the connection.
+
+  `c:init/1` runs again, with a new process, in these cases:
+
+    * the user opens or reloads the page;
+    * the user opens a second tab: each tab has its own process;
+    * the connection was away for more than 15 seconds, or the server started again. The
+      browser then sends the current URL, and the text that the user typed stays. Thus put in
+      the URL, or in a database, what must not be lost.
+
+  A link to a different page calls the `c:init/1` of that page, in the same process.
+
+  The process stops at once when the user closes the page. A program that is not a browser
+  never connects: its process stops after 15 seconds. When 1,000 processes wait for their
+  first stream, more requests leave no process, and the connection of the browser makes one.
+
+  The callbacks run in the process of the page, also for the first HTML. Thus they do not
+  see the process dictionary of the request: a plug gives its values in the `assigns`.
+
+  In a cluster, a request can come to a different node than the one with the process. The
+  nodes find it with Erlang distribution. With no distribution, the load balancer must send
+  each user to the same server.
+
   ## The document
 
   The values in `c:document/2` change too, in the same way: the title, a `<link rel="icon">`,
@@ -105,7 +137,8 @@ defmodule ARIA.Live do
   connections, for example 15 seconds in Bandit: set a shorter `shutdown_timeout`.
 
   A fault in a callback stops the process. The browser connects again, and gets the
-  page of its URL.
+  page of its URL. A fault in the callbacks for the first HTML goes to the request, as in
+  a usual handler.
 
   ## Security
 
@@ -161,8 +194,13 @@ defmodule ARIA.Live do
   @type value :: String.t() | Web.File.t()
 
   @doc """
-  The state of the page of a URL: for the first request, for a new connection, and for a
-  link. Examine the rights of the user here.
+  The state of the page of a URL. It runs one time for a page that the user opens, and for
+  each link to the page. After a connection that was away for too long, it runs again: see
+  "The process of a page". After a form with no script, it runs two times: when the URL gives
+  the same state as the form, the browser gets a redirect.
+
+  Examine the rights of the user here. The calling process is the process of the page: a
+  monitor of it finds the end of the page.
   """
   @callback init(context()) :: state()
 
@@ -261,22 +299,27 @@ defmodule ARIA.Live do
 
     cond do
       header(request, "accept") == "text/event-stream" ->
-        {url, version} = version(context.url)
-        Page.open(module, %{context | url: url}, Changes.versions(version))
+        {url, id} = id(context.url)
+        last = header(request, "last-event-id")
+        Page.open(module, %{context | url: url}, id, last) || status(204)
 
       page != nil ->
         status(Page.show(page, module, context))
+
+      # The browser closed the page. Each route of a page takes this method.
+      closed = Regex.run(~r/[?&]aria-closed=([\w-]+)$/, URL.search(context.url)) ->
+        status(Page.close(List.last(closed)))
 
       URL.search(context.url) =~ ~r/^\?aria-script=/ ->
         script(URL.search(context.url))
 
       true ->
-        html(module, module.init(context))
+        first(module, context, nil)
     end
   end
 
   defp respond(module, %{request: %{method: "HEAD"}} = context, _fields),
-    do: html(module, module.init(context))
+    do: first(module, context, nil)
 
   defp respond(module, %{request: %{method: method} = request} = context, fields) do
     page = header(request, "aria-live")
@@ -293,7 +336,7 @@ defmodule ARIA.Live do
         status(Page.submit(page, fields || fields(request)))
 
       true ->
-        submit(module, context, fields || fields(request))
+        first(module, context, fields || fields(request))
     end
   end
 
@@ -310,22 +353,29 @@ defmodule ARIA.Live do
     end
   end
 
-  # `live.js` adds the version of its page to the URL, as the last parameter.
-  defp version(url) do
-    case Regex.run(~r/^(.*)[?&]aria-version=([\d.]*)$/s, URL.search(url)) do
-      [_search, search, version] -> {URL.search(url, search), version}
-      nil -> {url, ""}
+  # `live.js` adds the name and the version of its page to the URL, as the last parameter.
+  defp id(url) do
+    case Regex.run(~r{^(.*)[?&]aria-page=([\w-]*/[\d.]*)$}s, URL.search(url)) do
+      [_search, search, id] -> {URL.search(url, search), id}
+      nil -> {url, "/"}
     end
   end
 
-  # A form with no script.
-  defp submit(module, context, fields) do
-    state = module.submit(fields, module.init(context))
+  # The first HTML of a page, or the answer to a form with no script.
+  defp first(module, context, fields) do
+    case Page.html(module, context, fields) do
+      :redirect ->
+        Response.new("", status: 303, headers: %{"location" => location(context.url)})
 
-    # The URL gives this state again: after a redirect, a reload does not send the form.
-    if state == module.init(context),
-      do: Response.new("", status: 303, headers: %{"location" => location(context.url)}),
-      else: html(module, state)
+      {:html, html} ->
+        Response.new(html,
+          headers: %{
+            "content-type" => "text/html; charset=utf-8",
+            "cache-control" => "no-store",
+            "vary" => "accept, aria-live"
+          }
+        )
+    end
   end
 
   # The location is relative: behind a proxy with TLS, the page does not know its scheme.
@@ -347,22 +397,14 @@ defmodule ARIA.Live do
     end)
   end
 
-  defp html(module, state) do
-    {document, page} = document(module, state)
-
-    element = [
-      ~s(<aria-live version="#{Changes.version(page, document)}">),
+  @doc false
+  # The HTML of a document and its page. `id` is the name and the version of the page.
+  def html(document, page, id) do
+    Changes.document_html(document, [
+      ~s(<aria-live page="#{id}">),
       Changes.html(page),
       ~s(</aria-live><script type="module" src="#{@script_url}"></script>)
-    ]
-
-    Response.new(Changes.document_html(document, element),
-      headers: %{
-        "content-type" => "text/html; charset=utf-8",
-        "cache-control" => "no-store",
-        "vary" => "accept, aria-live"
-      }
-    )
+    ])
   end
 
   # The URL has the hash of the script. A page of an old version gets the new script one time.

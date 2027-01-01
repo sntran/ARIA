@@ -72,6 +72,7 @@ nothing, or need a different form:
 
 | In LiveView | In a page of `ARIA.Live` |
 | --- | --- |
+| `mount/3`, two times | `c:ARIA.Live.init/1`, one time. There is no `connected?/1` |
 | `phx-submit` | `<form method="post">`, and `c:ARIA.Live.submit/2` |
 | `phx-click` | A button of a form with a `name` and a `value`, or `<button command="--name">` |
 | `phx-change` of a search | `<form>` with the method GET: each key changes the URL |
@@ -84,8 +85,7 @@ nothing, or need a different form:
 the stream of the page.
 
 Write `csrf_token={false}` in `<.form>`. `ARIA.Live` refuses a form of a different site
-with no token. A token is different in each process: with it, the page gets all its places
-again when it connects.
+with no token.
 
 An input has the text of the user. Write `value={initial(@value)}` when a new value in the
 state must not replace this text.

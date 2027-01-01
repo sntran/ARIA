@@ -21,6 +21,8 @@ one file, with no Node.js. It needs Erlang/OTP 29 and Elixir 1.20.
 
 | With LiveView | Here | The standard | File |
 | --- | --- | --- | --- |
+| `mount/3`, two times, and `connected?/1` | `init/1`, one time | | `home.ex` |
+| A new `mount/3` after a lost connection | The same process: the state stays for 15 seconds | Server-sent events, `Last-Event-ID` | |
 | `phx-click`, `phx-submit` | A form with the method POST | HTML forms | `home.ex` |
 | `phx-change` of a search | A form with the method GET: each key changes the URL | Navigation API | `home.ex` |
 | `<.link patch>`, `<.link navigate>` | `<a href>` | Navigation API | `home.ex` |
@@ -45,7 +47,8 @@ menu, for the keyboard and for a screen reader.
   of ETS.
 - `lib/board/home.ex`, `lib/board/ticket_page.ex`: the two pages.
 - `lib/board/layout.ex`: the document, and the components with the classes of Tailwind.
-- `lib/board/people.ex`: who is here, and who edits a ticket.
+- `lib/board/people.ex`: who is here, and who edits a ticket. A page that the user closes
+  leaves the list at once.
 - `lib/board/session.ex`: the name of the user, in a cookie with a signature.
 - `lib/board/import.ex`: the import, in the background.
 - `lib/board/api.ex`, `lib/board/feed.ex`: the API, the export, and the events.

@@ -32,11 +32,13 @@ defmodule ARIA.LiveTest do
   use ExUnit.Case, async: false
 
   import ARIA.Test.Poll
+  import ExUnit.CaptureLog
 
   alias ARIA.Live
   alias ARIA.Live.Page
   alias ARIA.Test.Echo
   alias ARIA.Test.Text
+  alias ARIA.Test.Visit
   alias Web.AbortController
   alias Web.BroadcastChannel
   alias Web.FormData
@@ -70,12 +72,11 @@ defmodule ARIA.LiveTest do
   # Opens the stream of a page. Its events come to the test as `{tag, type, data}`, and
   # its end as `{tag, "end"}`. An `EventSource` can lose the events that come before its
   # listeners.
-  defp open(url, tag, version \\ nil) do
+  defp open(url, tag, id \\ nil) do
     {200, html, _headers} = request(url)
-    [_, shown] = Regex.run(~r/<aria-live version="([\d.]+)"/, html)
     test = self()
     mark = if url =~ "?", do: "&", else: "?"
-    url = "#{url}#{mark}aria-version=#{version || shown}"
+    url = "#{url}#{mark}aria-page=#{id || id(html)}"
     abort = AbortController.new()
     init = [headers: %{"accept" => "text/event-stream"}, signal: abort.signal]
 
@@ -94,6 +95,15 @@ defmodule ARIA.LiveTest do
     %{abort: abort, headers: headers(tag)}
   end
 
+  # The name and the version of the page in the HTML.
+  defp id(html) do
+    [_, id] = Regex.run(~r{<aria-live page="([\w-]*/[\d.]+)">}, html)
+    id
+  end
+
+  defp name(id), do: id |> String.split("/") |> List.first()
+  defp version(id), do: id |> String.split("/") |> List.last()
+
   defp read(reader, rest, tell) do
     case Web.await(ReadableStreamDefaultReader.read(reader)) do
       %{done: true} ->
@@ -111,21 +121,18 @@ defmodule ARIA.LiveTest do
 
   defp event([": ping"], _tell), do: :ok
 
-  defp event([first | lines], tell) do
-    # Only a change has an identifier: its version.
-    type =
-      case first do
-        "event: " <> type -> type
-        "id: " <> _version -> "change"
-      end
+  # The data of a change, or of a URL. For the first event, the identifier.
+  defp event(lines, tell) do
+    fields =
+      lines |> Enum.map(&String.split(&1, ": ", parts: 2)) |> Enum.group_by(&hd/1, &List.last/1)
 
-    tell.(type, Enum.map_join(lines, "\n", fn "data: " <> line -> line end))
+    [type] = Map.get(fields, "event", ["change"])
+    tell.(type, Enum.join(fields[if(type == "page", do: "id", else: "data")], "\n"))
   end
 
   defp headers(tag) do
-    assert_receive {^tag, "page", data}
-    [name, _document] = String.split(data, " ")
-    %{"aria-live" => name}
+    assert_receive {^tag, "page", id}
+    %{"aria-live" => name(id)}
   end
 
   defp next(tag) do
@@ -211,11 +218,16 @@ defmodule ARIA.LiveTest do
   test "an old page gets each place, and a page of an old application is new", %{url: url} do
     {200, html, headers} = request(url <> "/products")
     assert Headers.get(headers, "vary") =~ "accept, aria-live"
-    [_, page, document] = Regex.run(~r/version="(\d+)\.\d+\.(\d+)\./, html)
-    open(url <> "/products", :a, "#{page}.1.#{document}.1")
-    assert_receive {:a, "change", ~s(<template for="document.1">) <> places}
-    assert places =~ ~s(<template for="2">) and places =~ change("3", "")
-    open(url <> "/products?q=tea", :b, "1.1.1.1")
+    [page, _hash, document, _all] = html |> id() |> version() |> String.split(".")
+
+    # The name of the page, and a page of a server that stopped.
+    for name <- [name(id(html)), "none"] do
+      open(url <> "/products", name, "#{name}/#{page}.1.#{document}.1")
+      assert_receive {^name, "change", ~s(<template for="document.1">) <> places}
+      assert places =~ ~s(<template for="2">) and places =~ change("3", "")
+    end
+
+    open(url <> "/products?q=tea", :b, "/1.1.1.1")
     assert_receive {:b, "change", ~s(<template for="page">) <> _page}
     assert_receive {:b, "url", "/products?q=tea"}
   end
@@ -334,47 +346,287 @@ defmodule ARIA.LiveTest do
     assert :sys.get_state(process) == before
   end
 
-  test "a page stops when its request goes away before the stream starts" do
-    before = :pg.which_groups(Page)
-    headers = %{"accept" => "text/event-stream"}
-    request = Web.Request.new("http://localhost/text", headers: headers)
+  # The next tests use the handler with no server: `Visit` tells each call of `init/1`.
+  defp visit(params \\ %{}, init \\ [], query \\ ""),
+    do:
+      Live.fetch(
+        Visit,
+        Web.Request.new("http://localhost/" <> query, init),
+        Map.put(params, "test", self())
+      )
 
-    fn ->
-      Live.fetch(Text, request)
-      assert [name] = :pg.which_groups(Page) -- before
-      :pg.get_members(Page, name)
-    end
-    |> Task.async()
-    |> Task.await()
-    |> then(fn [process] -> until(fn -> not Process.alive?(process) end) end)
+  # The first HTML: its process, and its identifier.
+  defp load(params \\ %{}) do
+    html = Web.await(Response.text(visit(params)))
+    assert_received {:init, page}
+    {page, id(html), html}
   end
 
-  test "a request that went away before the page has its stream" do
-    context = %{request: nil, url: Web.URL.new("http://localhost/"), params: %{}, assigns: %{}}
-    owner = spawn(fn -> :ok end)
-    until(fn -> not Process.alive?(owner) end)
-    {:ok, process} = GenServer.start(Page, {"early", owner, Text, context, {"", ""}})
-    monitor = Process.monitor(process)
-    assert_receive {:DOWN, ^monitor, :process, _process, reason}
-    assert reason in [:normal, :noproc]
+  defp form(name), do: URLSearchParams.new(%{name => "1"})
+
+  defp stream(id, headers \\ %{}) do
+    init = [headers: Map.put(headers, "accept", "text/event-stream")]
+    response = visit(%{}, init, "?aria-page=#{id}")
+    {response.status, response.body && ReadableStream.get_reader(response.body)}
+  end
+
+  defp chunk(reader), do: Web.await(ReadableStreamDefaultReader.read(reader))
+  defp again(id), do: stream("old/1", %{"last-event-id" => id})
+
+  defp click(id),
+    do: visit(%{}, method: "POST", body: form("a"), headers: %{"aria-live" => name(id)}).status
+
+  # The timer of a page that waits, or of its next ping, is at its end.
+  defp end_timer(page) do
+    %{timer: timer} = :sys.get_state(page)
+    assert is_integer(Process.read_timer(timer))
+    send(page, {:timeout, timer, :page})
+  end
+
+  defp waits?(page), do: :sys.get_state(page).stream == nil
+
+  test "the HTML, its stream, and the streams after it have one process, and one init/1" do
+    {page, first, html} = load()
+    assert html =~ "0"
+    {200, reader} = stream(first)
+    %{value: text} = chunk(reader)
+
+    # The page did not change: there is only the new name.
+    assert [_, id, version] =
+             Regex.run(
+               ~r/\Aretry: \d+\nid: (.*)\nevent: page\ndata: (.*)\n\nevent: url\ndata: \/\n\n\z/,
+               text
+             )
+
+    assert version(id) == version and version(first) == version and name(id) != name(first)
+    assert_received {:render, ^page}
+    refute_received {:render, _page}
+    assert click(id) == 204
+    assert %{value: "id: " <> text} = chunk(reader)
+    [new, text] = String.split(text, "\n", parts: 2)
+    assert name(new) == name(id) and text == "data: #{change("1", 1)}\n\n"
+
+    # The connection goes away. The page does its work, and the browser comes back.
+    Web.await(ReadableStreamDefaultReader.cancel(reader))
+    until(fn -> waits?(page) end)
+    assert click(id) == 204
+    {200, reader} = again(new)
+    %{value: text} = chunk(reader)
+    assert text =~ ~r/id: #{new}\nevent: page\n/ and text =~ change("1", 2)
+
+    # The browser did not get that change: the process sends it again.
+    {200, reader} = again(new)
+    %{value: text} = chunk(reader)
+    assert text =~ ~r/id: #{new}\nevent: page\n/ and text =~ change("1", 2)
+
+    assert :pg.get_members(Page, name(id)) == [page]
+    refute_received {:init, _page}
+  end
+
+  test "a second tab with the same HTML has its own process" do
+    {page, id, _html} = load()
+    {200, _reader} = stream(id)
+    {200, reader} = stream(id)
+    assert_received {:init, other}
+    assert chunk(reader).value =~ "event: page\ndata: #{version(id)}\n\n"
+
+    # A page of a different server: the browser gets its own version, the new one, and a change.
+    {200, reader} = stream("none/1.1.1.1")
+    assert chunk(reader).value =~ "/1.1.1.1\nevent: page\ndata: #{version(id)}\n\nid: "
+    assert other != page and Process.alive?(page)
+  end
+
+  test "a new stream replaces the one that the browser lost" do
+    {page, first, _html} = load()
+    wait = :sys.get_state(page).timer
+    {200, old} = stream(first)
+    %{value: text} = chunk(old)
+    [_, id] = Regex.run(~r/^id: (.*)$/m, text)
+    {200, new} = again(id)
+    assert chunk(old).done
+    assert chunk(new).value =~ "event: page"
+
+    # The signals of the old stream, also of one that did not ask before.
+    state = :sys.get_state(page)
+    assert GenServer.call(page, {:pull, make_ref()}) == :end
+    GenServer.cast(page, {:end, make_ref()})
+    send(page, {:DOWN, make_ref(), :process, self(), :normal})
+    send(page, {:timeout, wait, :page})
+    assert :sys.get_state(page) == state
+
+    # The process has a monitor only for the new stream, and does not count as a waiting page.
+    assert {:monitors, [_request]} = Process.info(page, :monitors)
+    refute page in :pg.get_local_members(Page, :waiting)
+  end
+
+  test "a page with a stream gets a ping, and then the next one" do
+    {page, id, _html} = load()
+    {200, reader} = stream(id)
+    assert chunk(reader).value =~ "event: page"
+
+    for _ping <- 1..2 do
+      ReadableStreamDefaultReader.read(reader)
+      until(fn -> :sys.get_state(page).pull end)
+      %{timer: timer} = :sys.get_state(page)
+      end_timer(page)
+      until(fn -> :sys.get_state(page).pull == nil end)
+      assert :sys.get_state(page).timer != timer
+    end
+
+    # The browser did not ask for more.
+    end_timer(page)
+    assert click(id) == 410 and Process.alive?(page)
+  end
+
+  test "after a link, the page comes back with its new URL" do
+    {page, first, _html} = load()
+    {200, reader} = stream(first)
+    [_, id] = Regex.run(~r/^id: (.*)$/m, chunk(reader).value)
+    assert visit(%{}, [headers: %{"aria-live" => name(id)}], "?b=1").status == 204
+    assert chunk(reader).value == "event: url\ndata: /?b=1\n\n"
+    {200, reader} = again(id)
+    assert chunk(reader).value =~ "\nevent: url\ndata: /?b=1\n\n"
+    assert_received {:init, ^page}
+  end
+
+  test "a page with no stream stops after a time" do
+    {page, id, _html} = load()
+    monitor = Process.monitor(page)
+    end_timer(page)
+    assert_receive {:DOWN, ^monitor, :process, _page, :normal}
+    assert click(id) == 410
+
+    # The browser knows only its first URL: the script opens a stream with the current one.
+    assert again(id) == {204, nil}
+    assert again("none") == {204, nil}
+    refute_received {:init, _page}
+    assert {200, _reader} = stream(id)
+    assert_received {:init, _page}
+  end
+
+  test "a process that is killed ends its stream" do
+    {page, id, _html} = load()
+    {200, reader} = stream(id)
+    assert chunk(reader).value =~ "event: page"
+    end_of_stream = Task.async(fn -> Process.exit(page, :kill) end)
+    assert chunk(reader).done
+    Task.await(end_of_stream)
+  end
+
+  test "a page that the browser closes stops at once" do
+    close = fn id -> visit(%{}, [], "?a=1&aria-closed=#{name(id)}").status end
+    {page, first, _html} = load()
+    monitor = Process.monitor(page)
+    {200, reader} = stream(first)
+    [_, id] = Regex.run(~r/^id: (.*)$/m, chunk(reader).value)
+    assert close.(first) == 410
+    assert close.(id) == 204
+    assert_receive {:DOWN, ^monitor, :process, _page, :normal}
+    assert chunk(reader).done
+    assert close.(id) == 410
+
+    # Before the first stream.
+    {page, id, _html} = load()
+    assert close.(id) == 204
+    refute Process.alive?(page)
+  end
+
+  test "a request for HTML leaves no process when it is for no browser" do
+    process = fn response ->
+      assert_received {:init, page}
+      # A form with no script compares its state with the one of the URL.
+      receive do: ({:init, ^page} -> :ok), after: (0 -> :ok)
+      {Process.alive?(page), response.status}
+    end
+
+    assert process.(visit(%{}, method: "HEAD")) == {false, 200}
+    assert process.(visit(%{}, method: "POST", body: form("same"))) == {false, 303}
+    assert process.(visit(%{}, method: "POST", body: form("a"))) == {true, 200}
+
+    # Too many pages wait for their browser.
+    :ok = :pg.join(Page, :waiting, List.duplicate(self(), 1_000))
+    response = visit()
+    assert process.(response) == {false, 200}
+    "/" <> _version = id = id(Web.await(Response.text(response)))
+    assert {200, reader} = stream(id)
+    assert_received {:init, _page}
+    refute chunk(reader).value =~ "<template"
+    :ok = :pg.leave(Page, :waiting, List.duplicate(self(), 1_000))
+  end
+
+  test "a page with an error of a form keeps it in its stream" do
+    html = Web.await(Response.text(visit(%{}, method: "POST", body: form("a"))))
+    assert shows?(html, "1", 1)
+    {200, reader} = stream(id(html))
+    refute chunk(reader).value =~ "<template"
+  end
+
+  test "a fault in the first callbacks goes to the request, with no report" do
+    log =
+      capture_log(fn ->
+        for init <- [[], [headers: %{"accept" => "text/event-stream"}]] do
+          visit = fn -> visit(%{"fault" => "init"}, init) end
+          assert_raise RuntimeError, "a fault in init/1", visit
+
+          # The stack is the one of the callback.
+          assert [{Visit, _init, 1, _place} | _stack] =
+                   (try do
+                      visit.()
+                    rescue
+                      _error -> __STACKTRACE__
+                    end)
+        end
+
+        assert catch_throw(visit(%{"fault" => "render"})) == :render
+      end)
+
+    assert log == ""
+    for _fault <- 1..5, do: assert_received({:init, _page})
+  end
+
+  test "a page knows the process of its request, as a task" do
+    {page, _id, _html} = load()
+    assert hd(:sys.get_state(page).state.callers) == self()
+
+    test = self()
+    load = fn -> Live.fetch(Visit, Web.Request.new("http://localhost/"), %{"test" => test}) end
+    %{pid: task} = Task.async(load)
+    assert_receive {:init, page}
+    assert [^task, ^test | _callers] = :sys.get_state(page).state.callers
+  end
+
+  test "a page whose request goes away waits for a new stream" do
+    {page, id, _html} = load()
+
+    # The process of the request stops before the stream starts, or before its monitor.
+    Task.await(Task.async(fn -> stream(id) end))
+    until(fn -> waits?(page) end)
   end
 
   test "a browser that goes away before a write to its stream" do
-    request = Web.Request.new("http://localhost/", headers: %{"accept" => "text/event-stream"})
-    before = :pg.which_groups(Page)
-    reader = ReadableStream.get_reader(Live.fetch(Text, request).body)
-    Web.await(ReadableStreamDefaultReader.read(reader))
-    [process] = :pg.get_members(Page, hd(:pg.which_groups(Page) -- before))
+    {page, id, _html} = load()
+    {200, reader} = stream(id)
+    chunk(reader)
     ReadableStreamDefaultReader.read(reader)
-    until(fn -> :sys.get_state(process).asked end)
+    until(fn -> :sys.get_state(page).pull end)
 
     # The ping is before the message about the end of the stream.
-    monitor = Process.monitor(process)
-    :erlang.suspend_process(process)
-    send(process, :ping)
+    %{timer: timer} = :sys.get_state(page)
+    :erlang.suspend_process(page)
+    send(page, {:timeout, timer, :page})
     Web.await(ReadableStreamDefaultReader.cancel(reader))
-    :erlang.resume_process(process)
-    assert_receive {:DOWN, ^monitor, :process, _process, :normal}
+    :erlang.resume_process(page)
+    until(fn -> waits?(page) end)
+  end
+
+  test "a process that stopped, but is in the list, gives the status 410" do
+    {page, id, _html} = load()
+    :ok = :sys.suspend(Page)
+    Process.exit(page, :kill)
+    until(fn -> not Process.alive?(page) end)
+    assert :pg.get_members(Page, name(id)) == [page]
+    assert click(id) == 410
+    :ok = :sys.resume(Page)
   end
 
   test "a page that stops before it takes a form gives the status 410", %{url: url} do
@@ -382,28 +634,31 @@ defmodule ARIA.LiveTest do
     name = page.headers["aria-live"]
     [process] = :pg.get_members(Page, name)
     :erlang.suspend_process(process)
-    GenServer.cast(process, :stop)
-    {:message_queue_len, before} = Process.info(process, :message_queue_len)
+    close = Task.async(fn -> Page.close(name) end)
+    until(fn -> Process.info(process, :message_queue_len) == {:message_queue_len, 1} end)
     form = Task.async(fn -> Page.submit(name, %{"more" => "1"}) end)
-    until(fn -> Process.info(process, :message_queue_len) == {:message_queue_len, before + 1} end)
+    until(fn -> Process.info(process, :message_queue_len) == {:message_queue_len, 2} end)
     :erlang.resume_process(process)
-    assert Task.await(form) == 410
+    assert {Task.await(close), Task.await(form)} == {204, 410}
     assert Shop.Products.get("1").stock == 5
   end
 
-  test "the process of a page stops with its stream", %{url: url} do
+  test "the process of a page waits when the connection ends", %{url: url} do
     page = open(url <> "/products", :a)
     [process] = :pg.get_members(Page, page.headers["aria-live"])
-    monitor = Process.monitor(process)
     AbortController.abort(page.abort)
 
     # The server finds the closed connection when it writes.
     until(fn ->
-      send(process, :ping)
-      not Process.alive?(process)
+      if not waits?(process), do: end_timer(process)
+      waits?(process)
     end)
 
-    assert_receive {:DOWN, ^monitor, :process, _process, :normal}
+    assert {204, ""} = post(url <> "/products", %{"more" => "1"}, page.headers)
+
+    close = url <> "/products?aria-closed=" <> page.headers["aria-live"]
+    assert {204, "", _headers} = request(close)
+
     assert {410, ""} = post(url <> "/products", %{"more" => "1"}, page.headers)
   end
 
