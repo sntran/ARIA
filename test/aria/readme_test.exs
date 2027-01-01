@@ -26,6 +26,55 @@ defmodule ARIA.ReadmeTest do
     assert conn.resp_body =~ "new EventSource("
   end
 
+  test "the pages of all users share the data of a different server" do
+    [_all, code] = Regex.run(~r/fetch\/2`.*?```elixir\n(.*?)```/s, @readme)
+    [_all, setting] = Regex.run(~r/config :web, http_cache: :(\w+)/, @readme)
+    test = self()
+
+    server = fn conn, _options ->
+      send(test, conn.request_path)
+
+      conn
+      |> Plug.Conn.put_resp_header("cache-control", "max-age=60")
+      |> Plug.Conn.send_resp(200, ~s({"degrees": 21}))
+    end
+
+    options = [plug: server, port: 0, ip: :loopback, startup_log: false]
+    {:ok, {_ip, port}} = ThousandIsland.listener_info(start_supervised!({Bandit, options}))
+
+    compile(
+      [
+        nil,
+        """
+        defmodule MyApp.Weather do
+          use ARIA.Live
+          #{String.replace(code, "https://weather.example", "http://localhost:#{port}")}
+          @impl ARIA.Live
+          def submit(_fields, state), do: state
+          @impl ARIA.Live
+          def document(_state, page), do: ~HTML|<body>{{page}}</body>|
+          @impl ARIA.Live
+          def render(state), do: ~HTML|{{state["degrees"]}}|
+        end
+        """
+      ],
+      "MyApp",
+      "ARIA.ReadmeTest.Three"
+    )
+
+    page = Module.concat(__MODULE__, Three.Weather)
+    Application.put_env(:web, :http_cache, String.to_existing_atom(setting))
+    on_exit(fn -> Application.delete_env(:web, :http_cache) end)
+
+    for _user <- 1..3 do
+      conn = %{conn(:get, "/") | path_params: %{"city" => "hanoi"}}
+      assert page.call(conn, []).resp_body =~ ~s(<?start name="1">21<?end>)
+    end
+
+    assert_received "/hanoi"
+    refute_received "/hanoi"
+  end
+
   test "the page in the documentation of ARIA.Live" do
     {:docs_v1, _, _, _, %{"en" => text}, _, _} = Code.fetch_docs(ARIA.Live)
 

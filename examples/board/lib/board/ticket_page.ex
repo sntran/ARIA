@@ -117,7 +117,7 @@ defmodule Board.TicketPage do
 
     ~HTML"""
     <article id="ticket" class="space-y-4">
-      <p class="text-sm text-stone-500 dark:text-stone-400">{{Ticket.column(ticket.column)}}, by {{ticket.by}}</p>
+      <p class="text-sm text-stone-600 dark:text-stone-400">{{Ticket.column(ticket.column)}}, by {{ticket.by}}</p>
       <h1 class="text-2xl font-semibold wrap-anywhere">{{ticket.title}}</h1>
       <p class="whitespace-pre-wrap wrap-anywhere">{{ticket.text}}</p>
       <form method="post" class="flex flex-wrap items-center gap-2 text-sm">
@@ -128,7 +128,7 @@ defmodule Board.TicketPage do
           <button name="delete" value="1" class="{{Layout.main_button()}}">Delete</button>
           <button type="button" command="close" commandfor="delete" autofocus class="{{Layout.button()}}">Keep</button>
         </dialog>
-        <span role="status" class="text-stone-500 dark:text-stone-400">{{for name <- People.at({:edit, state.id}), do: "#{name} edits this ticket now. "}}{{if readers != [], do: "Also here: #{Enum.join(readers, ", ")}."}}</span>
+        <span role="status" class="text-stone-600 dark:text-stone-400">{{for name <- People.at({:edit, state.id}), do: "#{name} edits this ticket now. "}}{{if readers != [], do: "Also here: #{Enum.join(readers, ", ")}."}}</span>
       </form>
     </article>
     """
@@ -149,9 +149,9 @@ defmodule Board.TicketPage do
     ~HTML"""
     <section aria-labelledby="comments" class="space-y-3 border-t border-stone-200 pt-6 dark:border-stone-800">
       <h2 id="comments" class="font-semibold">Comments</h2>
-      <ol role="log" aria-labelledby="comments" class="space-y-3">
-        {{for {comment, number} <- Enum.with_index(comments, 1), do: comment(comment, number)}}
-      </ol>
+      <div role="log" aria-labelledby="comments">
+        <ol class="space-y-3">{{for {comment, number} <- Enum.with_index(comments, 1), do: comment(comment, number)}}</ol>
+      </div>
       <form method="post" class="flex gap-2 text-sm">
         <input id="new-comment" name="comment" aria-label="New comment" required maxlength="4000" class="{{Layout.input()}} grow">
         <button class="{{Layout.main_button()}}">Send</button>
@@ -163,7 +163,7 @@ defmodule Board.TicketPage do
   defp comment(comment, number) do
     ~HTML"""
     <li id="comment-{{number}}" class="rounded-lg bg-white p-3 ring-1 ring-stone-900/10 dark:bg-stone-800 dark:ring-white/10">
-      <p class="text-xs text-stone-500 dark:text-stone-400">{{comment.by}}, {{Layout.time(comment.at)}}</p>
+      <p class="text-xs text-stone-600 dark:text-stone-400">{{comment.by}}, {{Layout.time(comment.at)}}</p>
       <p class="whitespace-pre-wrap wrap-anywhere">{{comment.text}}</p>
     </li>
     """

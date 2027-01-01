@@ -20,6 +20,7 @@ defmodule ARIA.MixProject do
         main: "readme",
         extras: [
           "README.md",
+          "guides/accessibility.md",
           "guides/components.md",
           "guides/liveview-templates.md",
           "CONTRIBUTING.md"

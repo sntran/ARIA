@@ -92,9 +92,9 @@ defmodule Board.Home do
       <aside class="text-sm">
         <section aria-labelledby="news">
           <h2 id="news" class="mb-2 font-semibold">Last changes</h2>
-          <ol role="log" aria-labelledby="news" class="space-y-2 text-stone-600 dark:text-stone-400">
-            {{for news <- Tickets.news(), do: news(news)}}
-          </ol>
+          <div role="log" aria-labelledby="news">
+            <ol class="space-y-2 text-stone-600 dark:text-stone-400">{{for news <- Tickets.news(), do: news(news)}}</ol>
+          </div>
         </section>
       </aside>
     </main>
@@ -134,7 +134,7 @@ defmodule Board.Home do
     <li id="ticket-{{ticket.id}}" draggable="true" class="flex items-start gap-2 rounded-lg bg-white p-3 shadow-xs ring-1 ring-stone-900/10 dark:bg-stone-800 dark:ring-white/10">
       <div class="min-w-0 grow">
         <a href="/tickets/{{ticket.id}}" draggable="false" class="font-medium wrap-anywhere hover:underline">{{ticket.title}}</a>
-        <p class="mt-1 text-xs text-stone-500 dark:text-stone-400">{{ticket.by}}, {{comments(length(ticket.comments))}}</p>
+        <p class="mt-1 text-xs text-stone-600 dark:text-stone-400">{{ticket.by}}, {{comments(length(ticket.comments))}}</p>
       </div>
       <button popovertarget="move-{{ticket.id}}" aria-label="Move {{ticket.title}}" class="rounded-md px-2 hover:bg-stone-100 focus-visible:outline-2 focus-visible:outline-teal-600 dark:hover:bg-stone-700">⋯</button>
       <div id="move-{{ticket.id}}" popover class="inset-auto m-0 rounded-lg bg-white p-1 text-sm text-stone-900 shadow-lg ring-1 ring-stone-900/10 [position-area:bottom_span-left] dark:bg-stone-800 dark:text-stone-100 dark:ring-white/10">
