@@ -7,6 +7,7 @@ defmodule ARIA.Test.Counter do
 
   def start_link(channel), do: Agent.start_link(fn -> {channel, 0, 0} end, name: __MODULE__)
   def child_spec(channel), do: %{id: __MODULE__, start: {__MODULE__, :start_link, [channel]}}
+  def reset(channel), do: Agent.update(__MODULE__, fn _state -> {channel, 0, 0} end)
   def data, do: Agent.get(__MODULE__, &elem(&1, 1))
   def messages, do: Agent.get(__MODULE__, &elem(&1, 2))
 
@@ -45,7 +46,8 @@ defmodule ARIA.Test.Counter do
   def render(url), do: ~HTML|{{url}} {{data()}}|
 
   @impl ARIA.Live
-  def document(url, page), do: ~HTML|<title>Page {{url}}</title>{{page}}|
+  def document(url, page),
+    do: ~HTML|<head><title>Page {{url}}</title></head><body>{{page}}</body>|
 end
 
 defmodule ARIA.Test.Patch do
@@ -130,4 +132,37 @@ defmodule ARIA.Test.Text do
 
   @impl ARIA.Live
   def document(nil, page), do: ~HTML|<!doctype html><title>Text</title>{{page}}|
+end
+
+defmodule ARIA.Test.Visit do
+  @moduledoc false
+  # A page that tells the test each call of `init/1` and `render/1`, and the process that
+  # runs it.
+  use ARIA.Live
+
+  @impl ARIA.Live
+  def init(%{params: %{"test" => test, "fault" => "init"}}) do
+    send(test, {:init, self()})
+    raise "a fault in init/1"
+  end
+
+  def init(%{params: %{"test" => test} = params}) do
+    send(test, {:init, self()})
+    %{test: test, fault: params["fault"], count: 0, callers: Process.get(:"$callers")}
+  end
+
+  @impl ARIA.Live
+  def submit(%{"same" => _}, state), do: state
+  def submit(_fields, state), do: %{state | count: state.count + 1}
+
+  @impl ARIA.Live
+  def render(%{fault: "render"}), do: throw(:render)
+
+  def render(state) do
+    send(state.test, {:render, self()})
+    ~HTML|{{state.count}}|
+  end
+
+  @impl ARIA.Live
+  def document(_state, page), do: ~HTML|<!doctype html><title>Visit</title>{{page}}|
 end

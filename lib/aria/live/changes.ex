@@ -11,6 +11,9 @@ defmodule ARIA.Live.Changes do
 
   import ARIA.Template, only: [to_iodata: 1]
 
+  # The first part of the names of the places in a document.
+  @document "document."
+
   @doc "The HTML of a page, with the markers of its places, as iodata."
   def html(page), do: [~s(<?start name="page">), html(page, ""), "<?end>"]
 
@@ -21,49 +24,127 @@ defmodule ARIA.Live.Changes do
 
   @doc """
   The HTML for a page that the browser has already, with its version. The content of
-  that page is not known: for a different version, the result has all the places.
+  that page is not known: for a different version, the result has all the smallest places,
+  thus the forms around them keep their text.
   """
   def changes_since(version, page) do
     [shape, _hash] = String.split(version(page), ".")
 
     cond do
       version == version(page) -> []
-      String.starts_with?(version, shape <> ".") -> page |> places() |> Enum.map(&patch(&1, ""))
+      String.starts_with?(version, shape <> ".") -> places(page, "")
       true -> template("page", html(page))
     end
   end
 
-  def version(page), do: "#{hash(shape(page))}.#{hash(page)}"
-
   @doc """
-  The title of a document, as HTML, and the hash of the other parts. The browser can show
-  a different page with no load when the two documents have the same hash.
+  The version of a page and its document: a hash of the text of the page with no places in
+  it, a hash of all, and the version of the document.
   """
-  def document(document) do
-    html = document |> fixed() |> IO.iodata_to_binary()
+  def version(page, document), do: "#{version(page)}.#{document_version(document)}"
 
-    case Regex.run(~r/<title\b[^>]*>(.*?)<\/title\s*>/is, html, return: :index) do
-      [_all, {start, length}] ->
-        <<before::binary-size(^start), title::binary-size(^length), rest::binary>> = html
-        {title, hash([before, rest])}
-
-      nil ->
-        {nil, hash(html)}
+  @doc "The versions of a page and of a document. A text of a user can be no version."
+  def versions(version) do
+    case String.split(version, ".") do
+      [shape, hash, frame, all] -> {"#{shape}.#{hash}", "#{frame}.#{all}"}
+      _other -> {"", ""}
     end
   end
 
-  # The HTML with no values that are only for the first request.
-  defp fixed({kind, _value}) when kind in [:initial, :id], do: ""
-  defp fixed({_kind, _name, parts}), do: fixed(parts)
+  defp version(page), do: "#{hash(shape(page))}.#{hash(page)}"
+
+  @doc """
+  The HTML of the document around a page, with the markers of its places. In a document that
+  has places, the browser must not add the elements `<head>` and `<body>`: the two markers
+  of a place would be in different elements.
+  """
+  def document_html(document, page) do
+    html = IO.iodata_to_binary(around(document, page, @document))
+
+    if :binary.match(html, ~s(<?start name="#{@document})) != :nomatch and
+         not (html =~ ~r/<head[\s>]/i and html =~ ~r/<body[\s>]/i) do
+      raise ArgumentError,
+            "a document with values that can change needs the tags <head> and <body>"
+    end
+
+    html
+  end
+
+  @doc """
+  The version of a document: a hash of the text around its places, and a hash of all. The
+  browser can show a page with no load when the first hash is the same.
+  """
+  def document_version(document) when is_binary(document), do: document
+  def document_version(document), do: "#{hash(frame(document))}.#{hash(fixed(document))}"
+
+  @doc "Tells if the browser can show the document `new` with no load."
+  def same_document?(old, new) do
+    [old, new] = for document <- [old, new], do: hd(String.split(document_version(document), "."))
+    old == new
+  end
+
+  @doc """
+  The HTML that changes the document `old`, and the document that the browser then has. When
+  a text that is not in a place is different, the browser keeps its document until it loads
+  a page. `old` is only a version after a new connection.
+  """
+  def document_changes(old, new) do
+    cond do
+      document_version(old) == document_version(new) -> {[], new}
+      not same_document?(old, new) -> {[], old}
+      is_binary(old) -> {outer_places(new, @document), new}
+      true -> {compare(old, new, @document), new}
+    end
+  end
+
+  # The document with no values that are only for the first request.
+  defp fixed({:initial, _value}), do: ""
+  defp fixed({kind, name, parts}), do: {kind, name, fixed(parts)}
   defp fixed(parts) when is_list(parts), do: Enum.map(parts, &fixed/1)
-  defp fixed(text), do: text
+  defp fixed(part), do: part
+
+  # A place around the page has no markers: a change of it would remove the page.
+  defp around({:page, _}, page, _path), do: page
+  defp around(parts, page, path) when is_list(parts), do: Enum.map(parts, &around(&1, page, path))
+
+  defp around({kind, name, parts} = place, page, path) do
+    if page?(parts),
+      do: around(parts, page, inside(kind, name, path)),
+      else: html(place, path)
+  end
+
+  defp around(part, _page, _path), do: to_iodata(part)
+
+  defp outer_places(parts, path) when is_list(parts),
+    do: Enum.map(parts, &outer_places(&1, path))
+
+  defp outer_places({kind, name, parts} = place, path) do
+    if page?(parts),
+      do: outer_places(parts, inside(kind, name, path)),
+      else: patch(place, path)
+  end
+
+  defp outer_places(_part, _path), do: []
+
+  defp frame({kind, name, parts}),
+    do: if(page?(parts), do: [kind, name, frame(parts)], else: name)
+
+  defp frame({_kind, _value}), do: ""
+  defp frame(parts) when is_list(parts), do: Enum.map(parts, &frame/1)
+  defp frame(text), do: text
+
+  defp page?({:page, _}), do: true
+  defp page?({_kind, _name, parts}), do: page?(parts)
+  defp page?(parts) when is_list(parts), do: Enum.any?(parts, &page?/1)
+  defp page?(_part), do: false
 
   # The result is the HTML of the changes, or `:different` when a text that is not
   # in a smaller place is different: the place around it then changes.
   defp compare(same, same, _path), do: []
 
-  defp compare({:place, name, old}, {:place, name, new} = place, path) do
-    with :different <- compare(old, new, path <> name <> "."), do: patch(place, path)
+  defp compare({kind, name, old}, {kind, name, new} = place, path)
+       when kind in [:place, :element] do
+    with :different <- compare(old, new, inside(kind, name, path)), do: patch(place, path)
   end
 
   # When the items that stay have a new sequence, or no item stays, the list
@@ -82,10 +163,8 @@ defmodule ARIA.Live.Changes do
   # A value that was a list, and is now a text.
   defp compare({_kind, name, _old}, {_other, name, _new} = place, path), do: patch(place, path)
 
-  defp compare({:initial, _old}, {:initial, _new}, _path), do: []
-
   # The name of an item, and the text, have the `id` too.
-  defp compare({:id, _old}, {:id, _new}, _path), do: []
+  defp compare({kind, _old}, {kind, _new}, _path), do: []
 
   defp compare([old | olds], [new | news], path) do
     with html when html != :different <- compare(old, new, path),
@@ -128,9 +207,8 @@ defmodule ARIA.Live.Changes do
   defp html({:place, name, text}, path) when is_binary(text),
     do: [~s(<?start name="), path, name, ~s(">), text, "<?end>"]
 
-  defp html({:place, name, parts}, path) do
-    place = path <> name
-    [~s(<?start name="), place, ~s(">), html(parts, place <> "."), "<?end>"]
+  defp html({kind, name, parts}, path) when kind in [:place, :element] do
+    [~s(<?start name="), path, name, ~s(">), html(parts, inside(kind, name, path)), "<?end>"]
   end
 
   defp html({:list, name, items}, path) do
@@ -141,17 +219,33 @@ defmodule ARIA.Live.Changes do
   defp html(parts, path) when is_list(parts), do: Enum.map(parts, &html(&1, path))
   defp html(part, _path), do: to_iodata(part)
 
+  # The first part of the names of the places in a place.
+  defp inside(:element, _name, path), do: path
+  defp inside(_kind, name, path), do: path <> name <> "."
+
   # The end of a list: a place for new items.
   defp last(list), do: [~s(<?marker name="), list, ~s(-last">)]
 
-  defp places({kind, _name, _parts} = place) when kind in [:place, :list], do: [place]
-  defp places(parts) when is_list(parts), do: Enum.flat_map(parts, &places/1)
-  defp places(_text), do: []
+  # The changes of all the smallest places, and of the lists.
+  defp places({kind, name, parts} = place, path) when kind in [:place, :element] do
+    with [] <- places(parts, inside(kind, name, path)), do: [patch(place, path)]
+  end
 
-  defp shape({kind, name, _parts}) when kind in [:place, :list], do: name
-  defp shape({kind, _value}) when kind in [:initial, :id], do: ""
+  defp places({:list, _name, _items} = list, path), do: [patch(list, path)]
+  defp places(parts, path) when is_list(parts), do: Enum.flat_map(parts, &places(&1, path))
+  defp places(_text, _path), do: []
+
+  # The text of a place with no smaller places can be different.
+  defp shape({kind, name, parts}) when kind in [:place, :element],
+    do: if(places?(parts), do: [name, shape(parts)], else: name)
+
+  defp shape({:list, name, _items}), do: name
+  defp shape({_kind, _value}), do: ""
   defp shape(parts) when is_list(parts), do: Enum.map(parts, &shape/1)
   defp shape(text), do: text
+
+  defp places?(parts) when is_list(parts), do: Enum.any?(parts, &places?/1)
+  defp places?(part), do: match?({_kind, _name, _parts}, part)
 
   defp hash(term), do: :erlang.phash2(term, 4_294_967_296)
 end

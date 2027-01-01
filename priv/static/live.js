@@ -3,49 +3,89 @@
 // link as a request. The specification is `tla/LivePage.tla`.
 
 const live = document.querySelector("aria-live");
-const layout = live.getAttribute("document");
-let version = live.getAttribute("version"), url = new URL(location);
+// The name of the page on the server, and the version that the browser shows: `name/version`.
+let id = live.getAttribute("page"), url = new URL(location);
 let stream, page, opened, connected = false, delay = 0, visited;
-let changes = Promise.resolve(), requests = Promise.resolve();
+let changes = Promise.resolve(), requests = Promise.resolve(), waiting = 0;
+
+const name = () => id.split("/")[0];
+// The third part of a version is the document around the page, with no places.
+const frame = (version) => version.split(".")[2];
 
 live.style.display = "contents";
 
-// A stream of events for the current URL. Its first event has the name of the page on the
-// server, and the hash of the document around the page.
+// A stream of events for the current URL. Each event has the new `id`, and the first one has
+// the version of the page on the server.
 function connect() {
-  opened?.();
-  page = new Promise((resolve) => (opened = resolve));
-  const source = stream = new EventSource(address());
+  stream?.close();
+  wait();
+  const source = stream = new EventSource(address(`aria-page=${id}`));
   const first = delay === 0 && !connected;
-  source.addEventListener("page", ({ data }) => {
-    const [name, hash] = data.split(" ");
+  // WebKit can start a closed stream again, for a page that comes back from its memory.
+  const on = (type, step) => source.addEventListener(type, (event) => {
+    source === stream ? step(event) : source.close();
+  });
+  on("page", ({ data, lastEventId }) => {
     // The server has a new version of the application.
-    if (!first && hash !== layout) return location.reload();
-    opened(name);
+    if (!first && frame(data) !== frame(id)) return location.reload();
+    id = lastEventId;
     connected = true;
     delay = 0;
+    open(true);
   });
-  source.addEventListener("title", ({ data }) => change(() => (document.querySelector("title").innerHTML = data)));
-  source.addEventListener("url", ({ data }) => change(() => visited?.(data)));
-  source.onmessage = ({ data, lastEventId }) => change(async () => {
-    await patch(data);
-    version = lastEventId;
+  on("url", ({ data }) => change(() => visited?.(data)));
+  on("message", ({ data, lastEventId }) => {
+    id = lastEventId;
+    change(async () => {
+      const { activeElement } = document;
+      const parents = ids(activeElement);
+      await patch(data);
+      if (!activeElement?.isConnected) focus(parents);
+    });
   });
-  // The browser can connect again by itself, but only to the first URL.
-  source.onerror = () => {
-    source.close();
-    if (source !== stream) return;
-    connected = false;
-    opened();
-    setTimeout(connect, (delay = Math.min(delay * 2 + 250, 10_000)));
-  };
+  // After a lost connection, the browser connects again by itself, and sends the last `id`:
+  // the page on the server waits for it. But the browser does this only for the first URL.
+  // When that page went away, the server ends the stream, and the script opens a new one.
+  on("error", () => {
+    wait();
+    if (source.readyState !== EventSource.CLOSED) return;
+    if (delay > 0) open(connected = false);
+    setTimeout(connect, delay);
+    delay = Math.min(delay * 2 + 250, 10_000);
+  });
+}
+
+// The requests wait for a page on the server. With `false`, they go as with no script.
+function wait() {
+  if (!opened) page = new Promise((resolve) => (opened = resolve));
+}
+
+function open(result) {
+  opened?.(result);
+  opened = undefined;
 }
 
 // The server removes this parameter. An `EventSource` cannot have its own header fields.
-function address() {
+function address(parameter) {
   const { pathname, search } = url;
-  return `${pathname}${search}${search ? "&" : "?"}aria-version=${version}`;
+  return pathname + search + (search ? "&" : "?") + parameter;
 }
+
+// The browser closes the page, or goes to a different one: the page on the server stops at
+// once. A request on its way could come after this one: then it stops after a short time.
+// The current URL can have no page of `ARIA.Live`, but the first one always has it.
+const closed = address("aria-closed=");
+addEventListener("pagehide", () => {
+  stream.close();
+  if (!waiting && name()) fetch(closed + name(), { keepalive: true }).catch(() => {});
+});
+
+// The button Back can show this page again from the memory of the browser.
+addEventListener("pageshow", ({ persisted }) => {
+  if (!persisted) return;
+  url = new URL(location);
+  connect();
+});
 
 // The changes go in the page one after the other.
 function change(step) {
@@ -54,15 +94,15 @@ function change(step) {
 
 // Each request waits for the one before it: the server gets them in their sequence.
 function request(step) {
-  const answer = requests.then(step);
+  waiting++;
+  const answer = requests.then(step).finally(() => waiting--);
   requests = answer.catch(() => {});
   return answer;
 }
 
 async function submit(href, body) {
-  const name = connected && (await page);
-  if (name) {
-    const { status } = await fetch(href, { method: "POST", body, headers: { "aria-live": name } });
+  if (connected && (await page)) {
+    const { status } = await fetch(href, { method: "POST", body, headers: { "aria-live": name() } });
     if (status === 204) return;
     // After a fault, the form can have done its work: it does not go again.
     if (status !== 410) throw new Error(`The server answered the form with ${status}.`);
@@ -77,8 +117,9 @@ const send = (body) => {
   request(() => submit(href, body)).catch(reportError);
 };
 
-// The fields of a form, with the button of the click. With no connection, or for a form
-// of a different URL, the browser sends the form as usual.
+// The fields of a form, with the button of the click. The form can also be in the document
+// around the page. With no connection, or for a form of a different URL, the browser sends
+// the form as usual.
 document.addEventListener("submit", (event) => {
   const { target: form, submitter } = event;
   if (!connected || !here(form, "post", submitter)) return;
@@ -93,15 +134,14 @@ document.addEventListener("submit", (event) => {
 function here(form, method, submitter) {
   const attribute = (name) => submitter?.getAttribute("form" + name) ?? form.getAttribute(name);
   const { origin, pathname, search } = new URL(attribute("action") ?? "", url);
-  return live.contains(form) && (attribute("method") ?? "get").toLowerCase() === method
+  return (attribute("method") ?? "get").toLowerCase() === method
     && origin === url.origin && pathname === url.pathname && ["", url.search].includes(search);
 }
 
 // `<button command="--more" commandfor="stock" value="3">` sends the same fields as the
 // button of a form `<button name="more" value="3">`.
 document.addEventListener("command", ({ command, source }) => {
-  if (!command.startsWith("--") || !live.contains(source)) return;
-  send(new URLSearchParams({ [command.slice(2)]: source.value ?? "" }));
+  if (command.startsWith("--")) send(new URLSearchParams({ [command.slice(2)]: source.value ?? "" }));
 }, true);
 
 // This event comes for each link and search of the page, and for the buttons Back and
@@ -120,20 +160,39 @@ window.navigation?.addEventListener("navigate", (event) => {
   event.intercept({ focusReset: after, scroll: after, handler });
 });
 
-async function visit({ destination, signal }, path) {
+async function visit({ destination, navigationType, signal }, path) {
   url = new URL(destination.url);
   const shown = new Promise((resolve) => (visited = (to) => to === path && resolve()));
-  await request(async () => {
-    if (signal.aborted) return;
-    const headers = { "aria-live": await page }, options = { headers, redirect: "manual", signal };
-    const { status } = await fetch(url, options).catch(() => ({}));
-    // The URL is not a page with the same document, or the process went away.
-    if (status !== 204 && !signal.aborted) location.reload();
+  const status = await request(async () => {
+    if (!(await page) || signal.aborted) return;
+    const headers = { "aria-live": name() }, options = { headers, redirect: "manual", signal };
+    return (await fetch(url, options).catch(() => ({}))).status;
   });
+  // The URL is not a page with the same document, or the process went away.
+  if (status !== 204 && !signal.aborted) return load(navigationType);
   await shown;
   if (signal.aborted) return;
-  for (const field of live.querySelectorAll("form:not([method=post]) input"))
-    field.value = url.searchParams.get(field.name) ?? "";
+  for (const form of document.forms) if (here(form, "get")) fill(form.elements);
+}
+
+// The browser loads the current URL. For a link, the history already has an entry for it, but
+// with the document of this page: after a reload, the button Back would show nothing new. Thus
+// the browser goes back to this page first, and then opens the URL as a usual link.
+function load(navigationType) {
+  const { href } = url;
+  connected = false;
+  if (navigationType !== "push") return location.reload();
+  addEventListener("popstate", () => (location.href = href), { once: true });
+  history.back();
+}
+
+// The fields of a search have the values of the URL.
+function fill(fields) {
+  for (const field of fields) {
+    const values = url.searchParams.getAll(field.name);
+    if (["checkbox", "radio"].includes(field.type)) field.checked = values.includes(field.value);
+    else if (field.matches("input[name], textarea[name]")) field.value = values[0] ?? "";
+  }
 }
 
 // A form with the method GET is a search: each key changes it, and the URL.
@@ -144,19 +203,41 @@ document.addEventListener("input", ({ target: { form } }) => {
 });
 
 function patch(html) {
-  if ("streamAppendHTMLUnsafe" in live) {
-    // The HTML parser puts the content of each `<template for>` in its place.
-    const writer = live.streamAppendHTMLUnsafe().getWriter();
+  const { body } = document;
+  if ("streamAppendHTMLUnsafe" in body) {
+    // The HTML parser puts the content of each `<template for>` in its place. In the body,
+    // it also finds the places of `<head>`.
+    const writer = body.streamAppendHTMLUnsafe().getWriter();
     writer.write(html);
     return writer.close().then(() => {
       // A template whose place is not in this page stays at the end.
-      for (const template of live.querySelectorAll(":scope > template[for]")) missing(template);
+      for (const template of body.querySelectorAll(":scope > template[for]")) missing(template);
     });
   } else {
     const templates = document.createElement("template");
     // This method also makes the shadow root of `<template shadowrootmode>`.
     templates.setHTMLUnsafe ? templates.setHTMLUnsafe(html) : (templates.innerHTML = html);
     for (const template of [...templates.content.children]) replace(template);
+  }
+}
+
+// The names of an element and of its parents.
+function ids(element) {
+  const names = [];
+  for (; element; element = element.parentElement) if (element.id) names.push(element.id);
+  return names;
+}
+
+// A change removed the element with the focus. The focus goes to the new element with the
+// same `id`, or to the first control in it. If there is none, a parent does the same.
+function focus(names) {
+  for (const name of names) {
+    const element = document.getElementById(name);
+    const controls = element?.querySelectorAll("a[href], button, input, select, textarea, summary, [tabindex]") ?? [];
+    for (const control of element ? [element, ...controls] : []) {
+      control.focus();
+      if (document.activeElement === control) return;
+    }
   }
 }
 
@@ -170,7 +251,7 @@ function missing(template) {
 // do the same steps as the HTML parser.
 function replace(template) {
   const name = `name="${template.getAttribute("for")}"`;
-  const nodes = document.createTreeWalker(live, NodeFilter.SHOW_COMMENT | NodeFilter.SHOW_PROCESSING_INSTRUCTION);
+  const nodes = document.createTreeWalker(document, NodeFilter.SHOW_COMMENT | NodeFilter.SHOW_PROCESSING_INSTRUCTION);
   while (nodes.nextNode()) {
     const first = nodes.currentNode;
     if (!marker(first).includes(name)) continue;

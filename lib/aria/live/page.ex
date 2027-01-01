@@ -4,6 +4,10 @@ defmodule ARIA.Live.Page do
   # form, command, link, and message of a channel comes to it: thus they change the state
   # one after the other. The specification is `tla/LivePage.tla`.
   #
+  # The process makes the first HTML, and then waits for the stream of the browser. Thus
+  # `init/1` runs one time. After a lost connection, it waits again: the browser connects by
+  # itself, and its header field `Last-Event-ID` has the name of the process.
+  #
   # The process sends a change only when the stream asks for it. A browser that reads
   # slowly gets one change for many events, and no queue grows.
   use GenServer
@@ -14,7 +18,6 @@ defmodule ARIA.Live.Page do
   alias Web.ReadableStream
   alias Web.ReadableStreamDefaultController
   alias Web.Response
-  alias Web.TypeError
   alias Web.URL
 
   # A comment finds a page that went away with no message, and tells a proxy that the
@@ -24,21 +27,75 @@ defmodule ARIA.Live.Page do
   # The time that a request waits for the work of the process.
   @timeout 30_000
 
-  @doc "The response with the events of a page. `version` is the page of the browser."
-  def open(module, context, version) do
-    name = Web.Crypto.random_uuid()
+  # The time that a process with no stream waits for its browser.
+  @wait 15_000
 
-    {:ok, page} = GenServer.start(__MODULE__, {name, self(), module, context, version})
+  # After this time with no event, the process gives the memory of its last work back. For a
+  # page with a list of 200 rows, 114 KB of 364 KB stay.
+  @idle 5_000
 
+  # A program that is not a browser never connects. When this number of pages wait for their
+  # first stream, a request for HTML leaves no process: the connection then makes a new one.
+  @max_waiting 1_000
+
+  @doc """
+  The first HTML of a page. `fields` are the ones of a form with no script, or `nil`. The
+  result is `{:html, html}`, or `:redirect` when the URL gives the state after the form.
+  """
+  def html(module, context, fields) do
+    keep =
+      context.request.method != "HEAD" and
+        length(:pg.get_local_members(__MODULE__, :waiting)) < @max_waiting
+
+    start(module, context, {:html, fields, keep})
+  end
+
+  @doc """
+  The response with the events of a page. `id` is `NAME/VERSION`: the process that made the
+  page, and the version that the browser shows. `last` is the same of a browser that
+  connects again by itself. The result is `nil` when that process went away: the browser
+  knows only its first URL, thus its script must open a new stream.
+  """
+  def open(module, context, id, last) do
+    case connect(last || id) do
+      nil when last != nil -> nil
+      nil -> module |> start(context, {:open, self(), version(id)}) |> stream()
+      opened -> stream(opened)
+    end
+  end
+
+  defp connect(id) do
+    case call(name(id), {:connect, self(), version(id)}) do
+      {_page, _stream} = opened -> opened
+      410 -> nil
+    end
+  end
+
+  defp name(id), do: id |> String.split("/") |> List.first()
+  defp version(id), do: id |> String.split("/") |> List.last()
+
+  # The stream asks for a text, and waits for it. Thus each end of the process, also with no
+  # time for a last step, ends the stream.
+  defp stream({page, stream}) do
     source = %{
-      start: fn controller -> GenServer.cast(page, {:start, controller}) end,
-      pull: fn _controller -> GenServer.cast(page, :pull) end,
-      cancel: fn _reason -> GenServer.cast(page, :stop) end
+      pull: fn controller ->
+        case pull(page, stream) do
+          :end -> ReadableStreamDefaultController.close(controller)
+          text -> ReadableStreamDefaultController.enqueue(controller, text)
+        end
+      end,
+      cancel: fn _reason -> GenServer.cast(page, {:end, stream}) end
     }
 
     Response.new(ReadableStream.new(source, high_water_mark: 0),
       headers: %{"content-type" => "text/event-stream", "cache-control" => "no-store"}
     )
+  end
+
+  defp pull(page, stream) do
+    GenServer.call(page, {:pull, stream}, :infinity)
+  catch
+    :exit, _reason -> :end
   end
 
   @doc """
@@ -53,6 +110,9 @@ defmodule ARIA.Live.Page do
   """
   def show(name, module, context), do: call(name, {:show, module, context})
 
+  @doc "Stops the process of a page that the browser closed."
+  def close(name), do: call(name, :close)
+
   defp call(name, request) do
     case :pg.get_members(__MODULE__, name) do
       [page] -> GenServer.call(page, request, @timeout)
@@ -64,32 +124,112 @@ defmodule ARIA.Live.Page do
     :exit, {reason, _call} when reason in [:noproc, :normal] -> 410
   end
 
-  @impl GenServer
-  def init({name, owner, module, context, version}) do
-    Process.monitor(owner)
-    Process.send_after(self(), :ping, @ping)
-    :ok = :pg.join(__MODULE__, name, self())
+  # The process runs all callbacks of the page. A fault in the first ones goes to the request,
+  # as if they run there. As in a `Task`, the callers let a test give its database connection.
+  defp start(module, context, work) do
+    callers = [self() | Process.get(:"$callers", [])]
 
-    page =
-      join(%{
-        name: name,
-        module: module,
-        state: module.init(context),
-        # The page of the browser: its version, and then the page that the process sent.
-        base: version,
-        title: nil,
-        channels: %{},
-        controller: nil,
-        opened: false,
-        changed: true,
-        asked: false,
-        url: path(context.url)
-      })
+    case :proc_lib.start(__MODULE__, :run, [module, context, work, callers]) do
+      {:fault, kind, reason, stack} -> :erlang.raise(kind, reason, stack)
+      answer -> answer
+    end
+  end
 
-    {:ok, page}
+  @doc false
+  def run(module, context, work, callers) do
+    Process.put(:"$callers", callers)
+
+    case begin(module, context, work) do
+      {answer, nil} ->
+        :proc_lib.init_ack(answer)
+
+      {answer, page} ->
+        :proc_lib.init_ack(answer)
+        :gen_server.enter_loop(__MODULE__, [hibernate_after: @idle], page)
+    end
+  end
+
+  defp begin(module, context, work) do
+    {:ok, page} = init({module, context})
+    first(work, context, page)
+  catch
+    kind, reason -> {{:fault, kind, reason, __STACKTRACE__}, nil}
   end
 
   @impl GenServer
+  def init({module, context}) do
+    {:ok,
+     %{
+       name: nil,
+       # The name is the one in the HTML.
+       waiting: false,
+       module: module,
+       state: module.init(context),
+       # The URL of the state.
+       path: path(context.url),
+       # The document and the page of the browser, with their version. After a new connection,
+       # the two can be only versions.
+       document: "",
+       base: "",
+       version: "",
+       channels: %{},
+       # The stream: the monitor of its request, and the call that waits for a text.
+       stream: nil,
+       pull: nil,
+       # With a stream, the time of the next ping. With none, the end of the process.
+       timer: nil,
+       # The browser did not get the events "page" and "url" of this stream.
+       opened: false,
+       url: nil,
+       changed: false
+     }}
+  end
+
+  defp first({:open, owner, version}, _context, page) do
+    page = page |> join() |> put_name() |> connect(owner, version)
+    {{self(), page.stream}, page}
+  end
+
+  defp first({:html, nil, keep}, _context, page), do: first_html(page, keep)
+
+  defp first({:html, fields, keep}, context, page) do
+    page = %{page | state: page.module.submit(fields, page.state)}
+
+    # The URL gives this state again: after a redirect, a reload does not send the form.
+    if page.state == page.module.init(context),
+      do: {:redirect, nil},
+      else: first_html(page, keep)
+  end
+
+  defp first_html(page, false) do
+    {html, _page} = make_html(page)
+    {{:html, html}, nil}
+  end
+
+  defp first_html(page, true) do
+    :ok = :pg.join(__MODULE__, :waiting, self())
+    {html, page} = page |> join() |> put_name() |> make_html()
+    {{:html, html}, start_timer(%{page | waiting: true}, @wait)}
+  end
+
+  defp make_html(page) do
+    {document, base} = Live.document(page.module, page.state)
+    page = %{page | document: document, base: base, version: Changes.version(base, document)}
+    {Live.html(document, base, id(page)), page}
+  end
+
+  @impl GenServer
+  def handle_call({:connect, owner, version}, _from, page) do
+    page = page |> end_stream() |> put_new_name() |> connect(owner, version)
+    {:reply, {self(), page.stream}, page}
+  end
+
+  def handle_call({:pull, stream}, from, %{stream: stream} = page),
+    do: {:noreply, send_change(%{page | pull: from})}
+
+  # A different stream replaced this one.
+  def handle_call({:pull, _old}, _from, page), do: {:reply, :end, page}
+
   def handle_call({:submit, fields}, _from, page) do
     page = join(%{page | state: page.module.submit(fields, page.state), changed: true})
     {:reply, 204, send_change(page)}
@@ -97,21 +237,25 @@ defmodule ARIA.Live.Page do
 
   def handle_call({:show, module, context}, _from, page) do
     state = module.init(context)
+    {document, _page} = Live.document(module, state)
 
-    if document_hash(module, state) == document_hash(page.module, page.state) do
-      page = %{page | module: module, state: state, url: path(context.url), changed: true}
+    if Changes.same_document?(page.document, document) do
+      path = path(context.url)
+      page = %{page | module: module, state: state, path: path, url: path, changed: true}
       {:reply, 204, page |> join() |> send_change()}
     else
       {:reply, 205, page}
     end
   end
 
-  @impl GenServer
-  def handle_cast({:start, controller}, page),
-    do: {:noreply, send_change(%{page | controller: controller})}
+  def handle_call(:close, _from, page), do: {:stop, :normal, 204, page}
 
-  def handle_cast(:pull, page), do: {:noreply, send_change(%{page | asked: true})}
-  def handle_cast(:stop, page), do: {:stop, :normal, page}
+  @impl GenServer
+  def handle_cast({:end, stream}, %{stream: stream} = page),
+    do: {:noreply, page |> end_stream() |> start_timer(@wait)}
+
+  # The end of a stream before the current one.
+  def handle_cast({:end, _old}, page), do: {:noreply, page}
 
   def handle_cast({:message, name, channel, data}, page) do
     # A message of a channel that the page left does not go to the new page.
@@ -125,25 +269,59 @@ defmodule ARIA.Live.Page do
     end
   end
 
+  # The request of the stream went away.
   @impl GenServer
-  def handle_info(:ping, page) do
-    Process.send_after(self(), :ping, @ping)
-    {:noreply, if(page.asked, do: enqueue(page, ": ping\n\n"), else: page)}
+  def handle_info({:DOWN, stream, :process, _owner, _reason}, %{stream: stream} = page),
+    do: {:noreply, page |> end_stream() |> start_timer(@wait)}
+
+  def handle_info({:timeout, timer, _page}, %{timer: timer, stream: nil} = page),
+    do: {:stop, :normal, page}
+
+  def handle_info({:timeout, timer, _page}, %{timer: timer} = page) do
+    page = if page.pull, do: reply(page, ": ping\n\n"), else: page
+    {:noreply, start_timer(page, @ping)}
   end
 
-  def handle_info({:DOWN, _monitor, :process, _owner, _reason}, page), do: {:stop, :normal, page}
+  # A timer before the current one, or a message to a callback that does not wait for it now.
+  def handle_info(_message, page), do: {:noreply, page}
 
-  # A fault in the module ends the stream: the browser then connects again, and gets
-  # the page of its URL.
-  @impl GenServer
-  def terminate(_reason, %{controller: nil}), do: :ok
-
-  def terminate(_reason, page) do
-    ReadableStreamDefaultController.close(page.controller)
-  rescue
-    # The stream ended before the process.
-    TypeError -> :ok
+  # The first name is in the HTML, and then in a URL, thus it can be in a log. It is for one
+  # stream: a second tab with the same HTML gets its own process.
+  defp put_new_name(%{waiting: true} = page) do
+    for name <- [:waiting, page.name], do: :ok = :pg.leave(__MODULE__, name, self())
+    put_name(%{page | waiting: false})
   end
+
+  defp put_new_name(page), do: page
+
+  defp put_name(page) do
+    name = Web.Crypto.random_uuid()
+    :ok = :pg.join(__MODULE__, name, self())
+    %{page | name: name}
+  end
+
+  defp connect(page, owner, version) do
+    page = %{page | stream: Process.monitor(owner), opened: false, url: page.path}
+    page = start_timer(page, @ping)
+
+    # The browser did not get the last change, or a different process made its page.
+    if version == page.version do
+      page
+    else
+      {base, document} = Changes.versions(version)
+      %{page | base: base, document: document, version: version, changed: true}
+    end
+  end
+
+  defp end_stream(%{stream: nil} = page), do: page
+
+  defp end_stream(page) do
+    Process.demonitor(page.stream)
+    page = if page.pull, do: reply(page, :end), else: page
+    %{page | stream: nil}
+  end
+
+  defp start_timer(page, time), do: %{page | timer: :erlang.start_timer(time, self(), :page)}
 
   defp message(module, data, state) do
     if function_exported?(module, :message, 2), do: module.message(data, state), else: state
@@ -168,49 +346,62 @@ defmodule ARIA.Live.Page do
     %{page | channels: channels}
   end
 
-  defp send_change(%{asked: true, changed: true, controller: %{}} = page) do
+  defp send_change(%{pull: nil} = page), do: page
+
+  defp send_change(page) do
+    shown = id(page)
+    {current, change, page} = change(page)
+
+    # The change comes before the URL: the browser then shows the page of the URL.
+    events = [
+      if(page.opened, do: [], else: first_event(shown, current)),
+      change,
+      if(page.url, do: ["event: url\ndata: ", page.url, "\n\n"], else: [])
+    ]
+
+    case IO.iodata_to_binary(events) do
+      "" -> page
+      text -> reply(%{page | opened: true, url: nil}, text)
+    end
+  end
+
+  # The browsers of a server that starts again do not all come back at the same time.
+  defp first_event(id, version),
+    do: ["retry: #{Enum.random(500..1_500)}\nid: ", id, "\nevent: page\ndata: ", version, "\n\n"]
+
+  # The version of the page now, and the event that changes the page of the browser.
+  defp change(%{changed: false} = page), do: {page.version, [], page}
+
+  defp change(page) do
     {document, new} = Live.document(page.module, page.state)
-    {title, hash} = Changes.document(document)
+    {document_html, shown} = Changes.document_changes(page.document, document)
 
     html =
       if is_binary(page.base),
         do: Changes.changes_since(page.base, new),
         else: Changes.changes(page.base, new)
 
-    # The change comes before the URL: the browser then shows the page of the URL.
-    events = [
-      if(not page.opened, do: event("page", "#{page.name} #{hash}")),
-      if(title != page.title, do: event("title", title)),
-      if(IO.iodata_length(html) > 0, do: change(new, html)),
-      if(page.url, do: event("url", page.url))
-    ]
+    page = %{page | document: shown, base: new, changed: false}
 
-    page = %{page | base: new, title: title, url: nil, opened: true, changed: false}
-    text = events |> Enum.reject(&is_nil/1) |> IO.iodata_to_binary()
-    if text == "", do: page, else: enqueue(page, text)
+    case IO.iodata_to_binary([document_html, html]) do
+      "" ->
+        {Changes.version(new, document), [], page}
+
+      html ->
+        page = %{page | version: Changes.version(new, shown)}
+        {Changes.version(new, document), ["id: ", id(page), "\n", data(html), "\n"], page}
+    end
   end
 
-  defp send_change(page), do: page
-
-  defp change(page, html),
-    do: ["id: ", Changes.version(page), "\n", data(IO.iodata_to_binary(html)), "\n"]
-
-  defp event(type, data), do: ["event: ", type, "\n", data(data || ""), "\n"]
+  defp id(page), do: "#{page.name}/#{page.version}"
 
   defp data(text),
     do: for(line <- String.split(text, ["\r\n", "\n", "\r"]), do: ["data: ", line, "\n"])
 
-  defp enqueue(page, text) do
-    page = %{page | asked: false}
-    ReadableStreamDefaultController.enqueue(page.controller, text)
-    page
-  rescue
-    # The browser went away at the same time: the stream then stops this process.
-    TypeError -> page
+  defp reply(page, text) do
+    GenServer.reply(page.pull, text)
+    %{page | pull: nil}
   end
-
-  defp document_hash(module, state),
-    do: module |> Live.document(state) |> elem(0) |> Changes.document() |> elem(1)
 
   defp path(url), do: URL.pathname(url) <> URL.search(url)
 end

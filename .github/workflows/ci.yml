@@ -76,6 +76,14 @@ jobs:
       - name: Documentation
         run: mix docs --warnings-as-errors
 
+      - name: Test the board
+        working-directory: examples/board
+        run: |
+          mix deps.get --check-locked
+          mix compile --warnings-as-errors
+          mix test --warnings-as-errors
+          MIX_ENV=test mix assets.build
+
   # The example, as one file for Cloudflare Workers. This job deploys nothing.
   worker:
     runs-on: ubuntu-latest
