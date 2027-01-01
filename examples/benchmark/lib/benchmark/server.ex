@@ -16,7 +16,9 @@ defmodule Benchmark.Server do
     }
 
     {:ok, server, _node} = :peer.start(options)
-    :ok = call(server, :code, :add_paths, [:code.get_path()])
+    # The paths come first, and in the same sequence: the protocols of Elixir are then
+    # consolidated, as in a release.
+    :ok = call(server, :code, :add_pathsa, [Enum.reverse(:code.get_path())])
 
     for {name, values} <- [benchmark: [], phoenix: [], logger: [], web: []],
         {key, value} <- Application.get_all_env(name) ++ values,
