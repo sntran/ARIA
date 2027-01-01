@@ -10,7 +10,7 @@ defmodule Shop.Layout do
       <head>
         <meta charset="utf-8">
         <meta name="viewport" content="width=device-width">
-        <title>{{title title}}</title>
+        <title>{{title}}</title>
         <style>
           :root { color-scheme: light dark; font: 1rem/1.5 system-ui; accent-color: teal }
           body { max-inline-size: 40rem; margin: 2rem auto; padding-inline: 1rem }

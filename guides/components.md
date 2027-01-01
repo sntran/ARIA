@@ -23,7 +23,7 @@ def card(product) do
       <slot></slot>
     </template>
     <h1 slot="title">{{product.name}}</h1>
-    <output slot="stock">{{place "stock", product.stock}}</output>
+    <output slot="stock">{{product.stock}}</output>
     <form method="post">
       <label>Quantity <input type="number" name="count" value="1" min="1"></label>
       <button>Add</button>
@@ -41,13 +41,13 @@ on the shadow root. The name `product-card` needs a hyphen, but no definition.
 | In the shadow root | In the page, as children of the element |
 | --- | --- |
 | The layout, the style, the decoration | The text, the controls, the forms |
-| A text that never changes | Each place |
+| A text that never changes | A text that can change |
 
 There are three reasons for this rule:
 
-- **The changes.** `ARIA.Live` changes only the places of the page. A change of
-  a place keeps the shadow root, the text in an input, and the focus. `live.js` reports an
-  error for a place in a shadow root.
+- **The changes.** In the page, `ARIA.Live` changes only the value that is different. This
+  keeps the shadow root, the text in an input, and the focus. A different value in a shadow
+  root changes all the component.
 - **The forms.** The event `submit` stays in its shadow root. The browser then sends
   the form as with no script.
 - **The accessibility.** The attributes `for`, `commandfor`, `aria-labelledby`, and

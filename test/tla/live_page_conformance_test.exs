@@ -169,8 +169,8 @@ defmodule ARIA.TLA.LivePageConformanceTest do
 
   defp page(url, data) do
     ~s(<title>Page 0</title><aria-live>) <>
-      ~s(<?start name="page"><?start name="url">#{url}<?end> ) <>
-      ~s(<?start name="data">#{data}<?end><?end></aria-live>)
+      ~s(<?start name="page"><?start name="1">#{url}<?end> ) <>
+      ~s(<?start name="2">#{data}<?end><?end></aria-live>)
   end
 
   # The first chunk has the name of the page, also when the page of the browser is current.

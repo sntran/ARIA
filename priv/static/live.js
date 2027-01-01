@@ -25,7 +25,7 @@ function connect() {
     connected = true;
     delay = 0;
   });
-  source.addEventListener("title", ({ data }) => change(() => (document.title = data)));
+  source.addEventListener("title", ({ data }) => change(() => (document.querySelector("title").innerHTML = data)));
   source.addEventListener("url", ({ data }) => change(() => visited?.(data)));
   source.onmessage = ({ data, lastEventId }) => change(async () => {
     await patch(data);
@@ -160,7 +160,7 @@ function patch(html) {
   }
 }
 
-// For example, a place in a shadow root: see the guide "Components".
+// For example, a different script removed it, or the page has a table with no `<tbody>`.
 function missing(template) {
   template.remove();
   reportError(new Error(`The page has no place "${template.getAttribute("for")}".`));

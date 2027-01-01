@@ -3,6 +3,7 @@ defmodule ARIA.Template.ValuesTest do
   use ExUnitProperties
 
   import ARIA.Template
+  import ARIA.Template.Engine, only: [parts: 1]
 
   alias ARIA.Live.Changes
   alias ARIA.Template.Values
@@ -32,7 +33,7 @@ defmodule ARIA.Template.ValuesTest do
   end
 
   test "an initial value of an attribute does not change the page" do
-    page = fn value -> place("page", ~HTML|<input value="{{value}}">|) end
+    page = fn value -> parts(~HTML|<input value="{{value}}">|) end
 
     for value <- [nil, false, true, "a"] do
       assert input(initial(value)) == input(value)
@@ -42,13 +43,6 @@ defmodule ARIA.Template.ValuesTest do
   end
 
   defp changes(old, new), do: IO.iodata_to_binary(Changes.changes(old, new))
-
-  test "an attribute cannot have a place" do
-    for place <- [place("stock", 1), list("rows", [])] do
-      assert_raise ArgumentError, ~r/stock|rows/, fn -> input(place) end
-      assert_raise ArgumentError, ~r/stock|rows/, fn -> html(~HTML|<a b="c {{place}}">|) end
-    end
-  end
 
   test "a comment, a style, and a script have no values, and one brace is a usual character" do
     for html <- [
@@ -105,13 +99,13 @@ defmodule ARIA.Template.ValuesTest do
 
   # The text with no values, and the code of each value.
   defp values(text) do
-    {parts, _where} = Values.parse(text, :text, 1, "file")
+    {parts, _where} = Values.parse(text, {:text, 0}, 1, "file")
     {texts, values} = Enum.split_with(parts, &is_binary/1)
 
     code =
       for value <- values do
         case value do
-          {kind, value} when kind in [:value, :quoted] -> Macro.to_string(value)
+          {kind, value} when kind in [:place, :flat] -> Macro.to_string(value)
           {:attribute, " b", value} -> Macro.to_string(value)
         end
       end
