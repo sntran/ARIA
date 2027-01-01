@@ -31,7 +31,7 @@ defmodule Shop.Product do
     product = Products.get(id)
 
     ~HTML"""
-    <%= if product do %><%= card product %><% else %><h1>Not found</h1><% end %>
+    <%= if product do %>{{card product}}<% else %><h1>Not found</h1><% end %>
     <a href="/products">All products</a>
     """
   end
@@ -52,8 +52,8 @@ defmodule Shop.Product do
         <slot></slot>
         <details><summary>Delivery</summary>Two days.</details>
       </template>
-      <h1 slot="title"><%= product.name %></h1>
-      <output slot="stock" id="stock"><%= place "stock", product.stock %></output>
+      <h1 slot="title">{{product.name}}</h1>
+      <output slot="stock" id="stock">{{place "stock", product.stock}}</output>
       <div slot="stock">
         <button command="--less" commandfor="stock" value="1" aria-label="One less">-</button>
         <button command="--more" commandfor="stock" value="1" aria-label="One more">+</button>

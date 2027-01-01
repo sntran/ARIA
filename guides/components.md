@@ -22,8 +22,8 @@ def card(product) do
       <div>In stock: <slot name="stock"></slot></div>
       <slot></slot>
     </template>
-    <h1 slot="title"><%= product.name %></h1>
-    <output slot="stock"><%= place "stock", product.stock %></output>
+    <h1 slot="title">{{product.name}}</h1>
+    <output slot="stock">{{place "stock", product.stock}}</output>
     <form method="post">
       <label>Quantity <input type="number" name="count" value="1" min="1"></label>
       <button>Add</button>

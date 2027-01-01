@@ -18,7 +18,6 @@ defmodule ARIA.Test.Router do
   plug(:match)
   plug(:dispatch)
 
-  get("/aria/:file", to: ARIA)
   match("/echo/:id", to: ARIA.Test.Echo)
   match("/text", to: ARIA.Test.Text)
   forward("/parsed", to: ARIA.Test.ParsedRouter)
@@ -366,6 +365,20 @@ defmodule ARIA.LiveTest do
     assert_receive {:DOWN, ^monitor, :process, _process, :normal}
   end
 
+  test "a page that stops before it takes a form gives the status 410", %{url: url} do
+    page = open(url <> "/products", :a)
+    name = page.headers["aria-live"]
+    [process] = :pg.get_members(Page, name)
+    :erlang.suspend_process(process)
+    GenServer.cast(process, :stop)
+    {:message_queue_len, before} = Process.info(process, :message_queue_len)
+    form = Task.async(fn -> Page.submit(name, %{"more" => "1"}) end)
+    until(fn -> Process.info(process, :message_queue_len) == {:message_queue_len, before + 1} end)
+    :erlang.resume_process(process)
+    assert Task.await(form) == 410
+    assert Shop.Products.get("1").stock == 5
+  end
+
   test "the process of a page stops with its stream", %{url: url} do
     page = open(url <> "/products", :a)
     [process] = :pg.get_members(Page, page.headers["aria-live"])
@@ -396,14 +409,22 @@ defmodule ARIA.LiveTest do
     assert text(html) =~ ~s(log: [%{"a" => "1"}])
   end
 
-  test "the script of the library", %{url: url} do
-    assert {200, script, headers} = request(url <> "/aria/live.js")
-    assert script == File.read!("priv/static/live.js")
-    assert Headers.get(headers, "content-type") == "text/javascript"
+  test "the page has the script, and gives it", %{url: url} do
+    file = File.read!("priv/static/live.js")
 
-    assert {404, _text, _headers} = request(url <> "/aria/none.js")
-    request = Web.Request.new(url <> "/aria/live.js", method: "POST")
-    assert ARIA.fetch(request, nil).status == 405
+    for path <- ["/products", "/text"] do
+      assert {200, html, _headers} = request(url <> path <> "?q=tea")
+      assert [[_all, query]] = Regex.scan(~r/<script type="module" src="(.*?)">/, html)
+      assert {200, ^file, headers} = request(url <> path <> query)
+      assert Headers.get(headers, "content-type") == "text/javascript"
+      assert Headers.get(headers, "cache-control") == "public, max-age=31536000, immutable"
+    end
+
+    # A page of an old version of the library.
+    assert {200, ^file, headers} = request(url <> "/products?aria-script=old")
+    assert Headers.get(headers, "cache-control") == "no-cache"
+    assert {200, html, _headers} = request(url <> "/products?q=1&aria-script=")
+    assert html =~ "<h1>Products</h1>"
   end
 
   test "a page is a handler of Web" do

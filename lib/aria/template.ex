@@ -3,19 +3,39 @@ defmodule ARIA.Template do
   Templates of HTML, with the places of a page that can change.
 
       ~HTML\"\"\"
-      <h1><%= product.name %></h1>
-      <p>Stock: <%= place "stock", product.stock %></p>
+      <h1>{{product.name}}</h1>
+      <p>Stock: {{place "stock", product.stock}}</p>
+      <a href="/products/{{product.id}}/edit">Edit</a>
+      <input name="count" max="{{product.stock}}" disabled="{{product.stock == 0}}">
+      <%= if product.stock == 0 do %><p>Sold out</p><% end %>
       \"\"\"
 
-  The sigil `~HTML` is a template of `EEx`. The variables of the function are the
-  variables of the template. It escapes each value: a value cannot add a tag to the
-  page. Put a value only in text, or in an attribute with quotes.
+  The variables of the function are the variables of the template:
+
+    * `{{value}}` is an expression of Elixir, in text or in the quotes of an attribute.
+    * When an attribute is only a value, `nil` and `false` remove the attribute, and `true`
+      gives it no value.
+    * `<%= if ... do %>` and the other tags of `EEx` are for a condition and a loop.
+
+  The syntax `{{value}}` is the one of two proposals for the element `<template>`:
+  [DOM Parts](https://github.com/WICG/webcomponents/blob/gh-pages/proposals/DOM-Parts-Declarative-Template.md)
+  and
+  [Template Instantiation](https://github.com/WICG/webcomponents/blob/gh-pages/proposals/Template-Instantiation.md).
+  The server puts the values in the HTML: a browser does not need to know the syntax.
+
+  The template escapes each value: a value cannot add a tag to the page. But it does not
+  examine a URL: make sure that a link of a user starts with `https://`.
+
+  In a comment, and in the elements `<script>` and `<style>`, `{{` is usual text. In
+  a different place, write `{&lbrace;` for this text. One brace is always usual text.
 
   `ARIA.Live` compares two versions of a page, and sends only the places that are
   different. A value that is not in a place changes the place around it.
   """
 
   @behaviour EEx.Engine
+
+  alias ARIA.Template.Values
 
   @typedoc "The result of `~HTML`: its texts, and its places."
   @opaque t :: {:safe, term()}
@@ -44,7 +64,7 @@ defmodule ARIA.Template do
   A value only for the first request: the `value` of an input that the user changes, or
   a nonce that is different for each request. A different value does not change the page.
   """
-  def initial(value), do: {:initial, parts(value)}
+  def initial(value), do: {:initial, value}
 
   @doc """
   The text of the element `<title>` in `c:ARIA.Live.document/2`. A different text changes
@@ -57,7 +77,7 @@ defmodule ARIA.Template do
 
   @doc "The HTML of a template, with the markers of its places, as iodata."
   def to_iodata({:safe, parts}), do: to_iodata(parts)
-  def to_iodata({:initial, parts}), do: to_iodata(parts)
+  def to_iodata({:initial, value}), do: to_iodata(parts(value))
   def to_iodata({:title, text}), do: parts(text)
 
   def to_iodata({:place, name, content}),
@@ -81,29 +101,63 @@ defmodule ARIA.Template do
     String.replace(to_string(value), ["&", "<", ">", "\"", "'"], fn <<char>> -> "&##{char};" end)
   end
 
-  # The state of the engine has the code and the parts, each from the last to the first.
+  @doc false
+  # The name has the space in front of it.
+  def attribute(_name, value) when value in [nil, false], do: ""
+  def attribute(name, true), do: name
+  def attribute(name, {:initial, value}), do: {:initial, {:safe, attribute(name, value)}}
+
+  def attribute(name, value), do: [name, ~s(="), quoted(value), ~s(")]
+
+  @doc false
+  def quoted({kind, name, _content}) when kind in [:place, :list],
+    do: raise(ArgumentError, "an attribute cannot have a place, such as #{inspect(name)}")
+
+  def quoted(value), do: parts(value)
+
+  # The state of the engine has the code and the parts, each from the last to the first,
+  # and the place in the HTML.
   @impl EEx.Engine
-  def init(_options), do: {[], []}
+  def init(options), do: {[], [], {:text, options[:file]}}
 
   @impl EEx.Engine
-  def handle_begin(_state), do: {[], []}
+  def handle_begin({_code, _parts, html}), do: {[], [], html}
 
   @impl EEx.Engine
-  def handle_text({code, parts}, _meta, text), do: {code, [text | parts]}
-
-  @impl EEx.Engine
-  def handle_expr({code, parts}, "=", expr) do
-    part = Macro.var(:"part#{length(code)}", __MODULE__)
-    {[quote(do: unquote(part) = unquote(__MODULE__).parts(unquote(expr))) | code], [part | parts]}
+  def handle_text({code, parts, {where, file}}, meta, text) do
+    {found, where} = Values.parse(text, where, meta[:line], file)
+    Enum.reduce(found, {code, parts, {where, file}}, &add/2)
   end
 
-  def handle_expr({code, parts}, "", expr), do: {[expr | code], parts}
+  @impl EEx.Engine
+  def handle_expr(state, "=", expr), do: add({:value, expr}, state)
+  def handle_expr({code, parts, html}, "", expr), do: {[expr | code], parts, html}
+
+  defp add(text, {code, parts, html}) when is_binary(text), do: {code, [text | parts], html}
+
+  defp add(value, {code, parts, html}) do
+    part = Macro.var(:"part#{length(code)}", __MODULE__)
+
+    value =
+      case value do
+        {:value, expr} ->
+          quote(do: unquote(__MODULE__).parts(unquote(expr)))
+
+        {:quoted, expr} ->
+          quote(do: unquote(__MODULE__).quoted(unquote(expr)))
+
+        {:attribute, name, expr} ->
+          quote(do: unquote(__MODULE__).attribute(unquote(name), unquote(expr)))
+      end
+
+    {[quote(do: unquote(part) = unquote(value)) | code], [part | parts], html}
+  end
 
   @impl EEx.Engine
   def handle_end(state), do: handle_body(state)
 
   @impl EEx.Engine
-  def handle_body({code, parts}) do
+  def handle_body({code, parts, _html}) do
     quote do
       unquote_splicing(Enum.reverse(code))
       {:safe, unquote(Enum.reverse(parts))}

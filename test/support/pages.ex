@@ -42,10 +42,10 @@ defmodule ARIA.Test.Counter do
   end
 
   @impl ARIA.Live
-  def render(url), do: ~HTML|<%= place "url", url %> <%= place "data", data() %>|
+  def render(url), do: ~HTML|{{place "url", url}} {{place "data", data()}}|
 
   @impl ARIA.Live
-  def document(url, page), do: ~HTML|<title><%= title "Page #{url}" %></title><%= page %>|
+  def document(url, page), do: ~HTML|<title>{{title "Page #{url}"}}</title>{{page}}|
 end
 
 defmodule ARIA.Test.Patch do
@@ -108,10 +108,10 @@ defmodule ARIA.Test.Echo do
   defp log(state, item), do: %{state | log: state.log ++ [item]}
 
   @impl ARIA.Live
-  def render(state), do: ~HTML|<pre><%= place "state", inspect(state, limit: :infinity) %></pre>|
+  def render(state), do: ~HTML|<pre>{{place "state", inspect(state, limit: :infinity)}}</pre>|
 
   @impl ARIA.Live
-  def document(_state, page), do: ~HTML|<!doctype html><title>Echo</title><%= page %>|
+  def document(_state, page), do: ~HTML|<!doctype html><title>Echo</title>{{page}}|
 end
 
 defmodule ARIA.Test.Text do
@@ -126,5 +126,5 @@ defmodule ARIA.Test.Text do
   def render(nil), do: ~HTML|text|
 
   @impl ARIA.Live
-  def document(nil, page), do: ~HTML|<!doctype html><title>Text</title><%= page %>|
+  def document(nil, page), do: ~HTML|<!doctype html><title>Text</title>{{page}}|
 end
