@@ -366,6 +366,20 @@ defmodule ARIA.LiveTest do
     assert_receive {:DOWN, ^monitor, :process, _process, :normal}
   end
 
+  test "a page that stops before it takes a form gives the status 410", %{url: url} do
+    page = open(url <> "/products", :a)
+    name = page.headers["aria-live"]
+    [process] = :pg.get_members(Page, name)
+    :erlang.suspend_process(process)
+    GenServer.cast(process, :stop)
+    {:message_queue_len, before} = Process.info(process, :message_queue_len)
+    form = Task.async(fn -> Page.submit(name, %{"more" => "1"}) end)
+    until(fn -> Process.info(process, :message_queue_len) == {:message_queue_len, before + 1} end)
+    :erlang.resume_process(process)
+    assert Task.await(form) == 410
+    assert Shop.Products.get("1").stock == 5
+  end
+
   test "the process of a page stops with its stream", %{url: url} do
     page = open(url <> "/products", :a)
     [process] = :pg.get_members(Page, page.headers["aria-live"])
