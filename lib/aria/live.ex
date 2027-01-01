@@ -7,7 +7,7 @@ defmodule ARIA.Live do
         use ARIA.Live
 
         @impl ARIA.Live
-        def state(_context), do: 0
+        def init(_context), do: 0
 
         @impl ARIA.Live
         def submit(%{"add" => number}, count), do: count + String.to_integer(number)
@@ -16,7 +16,7 @@ defmodule ARIA.Live do
         def render(count) do
           ~HTML\"\"\"
           <form method="post">
-            <output>{{place "count", count}}</output>
+            <output>{{count}}</output>
             <button name="add" value="1">Add one</button>
           </form>
           \"\"\"
@@ -28,7 +28,7 @@ defmodule ARIA.Live do
           <!doctype html>
           <html lang="en">
             <head>
-              <title>{{title "Counter"}}</title>
+              <title>Counter</title>
             </head>
             <body>{{page}}</body>
           </html>
@@ -39,7 +39,7 @@ defmodule ARIA.Live do
   ## The route
 
   The module does not know its URL. It is a plug, and the router gives its parameters
-  to `c:state/1`:
+  to `c:init/1`:
 
       # Plug.Router
       match "/products/:id", to: MyApp.Product
@@ -56,7 +56,8 @@ defmodule ARIA.Live do
   With no script, the browser sends the form, and gets the page. With the script
   `live.js`, the page has a stream of server-sent events, and a process on the server
   with its state. The process makes the page again after each event, compares it with the
-  last one, and sends only the places that are different, each in a `<template for>`.
+  last one, and sends only the values that are different, each in a `<template for>`: see
+  `ARIA.Template`.
 
   The script needs no tag in the document, and no route. The page adds the tag, and the
   script comes from the URL of the page with the query `?aria-script=`. The browser keeps
@@ -87,6 +88,7 @@ defmodule ARIA.Live do
   alias ARIA.Live.Changes
   alias ARIA.Live.Page
   alias ARIA.Template
+  alias ARIA.Template.Engine
   alias Web.FormData
   alias Web.Headers
   alias Web.Request
@@ -128,7 +130,7 @@ defmodule ARIA.Live do
   The state of the page of a URL: for the first request, for a new connection, and for a
   link. Examine the rights of the user here.
   """
-  @callback state(context()) :: state()
+  @callback init(context()) :: state()
 
   @doc """
   The new state after a form or a command. A command
@@ -163,16 +165,29 @@ defmodule ARIA.Live do
   defmacro __using__([]) do
     quote do
       @behaviour ARIA.Live
+      @before_compile ARIA.Live
       import ARIA.Template
-
-      @doc false
-      def init(options), do: options
 
       @doc false
       def call(conn, _options), do: ARIA.Live.call(conn, __MODULE__)
 
       @doc false
       def fetch(request, _event), do: ARIA.Live.fetch(__MODULE__, request)
+    end
+  end
+
+  # A plug also has a function `init/1`: the router calls it with the options of the route.
+  @doc false
+  defmacro __before_compile__(env) do
+    if Module.defines?(env.module, {:init, 1}, :def) do
+      quote do
+        defoverridable init: 1
+
+        @doc false
+        @impl ARIA.Live
+        def init(context) when is_map(context), do: super(context)
+        def init(options), do: options
+      end
     end
   end
 
@@ -222,12 +237,12 @@ defmodule ARIA.Live do
         script(URL.search(context.url))
 
       true ->
-        html(module, module.state(context))
+        html(module, module.init(context))
     end
   end
 
   defp respond(module, %{request: %{method: "HEAD"}} = context, _fields),
-    do: html(module, module.state(context))
+    do: html(module, module.init(context))
 
   defp respond(module, %{request: %{method: method} = request} = context, fields) do
     page = header(request, "aria-live")
@@ -271,10 +286,10 @@ defmodule ARIA.Live do
 
   # A form with no script.
   defp submit(module, context, fields) do
-    state = module.submit(fields, module.state(context))
+    state = module.submit(fields, module.init(context))
 
     # The URL gives this state again: after a redirect, a reload does not send the form.
-    if state == module.state(context),
+    if state == module.init(context),
       do: Response.new("", status: 303, headers: %{"location" => location(context.url)}),
       else: html(module, state)
   end
@@ -300,14 +315,14 @@ defmodule ARIA.Live do
 
   defp html(module, state) do
     {document, page} = document(module, state)
+    {_title, hash} = Changes.document(document)
 
     element =
-      {:safe,
-       [
-         ~s(<aria-live version="#{Changes.version(page)}" document="#{Changes.shape_hash(document)}">),
-         page,
-         ~s(</aria-live><script type="module" src="#{@script_url}"></script>)
-       ]}
+      Template.raw([
+        ~s(<aria-live version="#{Changes.version(page)}" document="#{hash}">),
+        Changes.html(page),
+        ~s(</aria-live><script type="module" src="#{@script_url}"></script>)
+      ])
 
     html = state |> module.document(element) |> Template.to_iodata() |> IO.iodata_to_binary()
 
@@ -330,9 +345,9 @@ defmodule ARIA.Live do
   end
 
   @doc false
-  # The document with no page, and the page.
+  # The document with no page, and the parts of the page.
   def document(module, state),
-    do: {module.document(state, {:safe, ""}), Template.place("page", module.render(state))}
+    do: {module.document(state, Template.raw("")), Engine.parts(module.render(state))}
 
   defp status(status),
     do: Response.new(nil, status: status, headers: %{"cache-control" => "no-store"})

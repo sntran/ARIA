@@ -9,7 +9,7 @@ defmodule Shop.List do
 
   # The state of a page starts with its URL: a link and a reload give the same page.
   @impl ARIA.Live
-  def state(%{url: url}),
+  def init(%{url: url}),
     do: %{q: URLSearchParams.get(URL.search_params(url), "q") || "", error: ""}
 
   @impl ARIA.Live
@@ -36,21 +36,21 @@ defmodule Shop.List do
       <button>Search</button>
     </form>
     <form method="post">
-      <table><tbody>{{list "rows", Enum.map(Products.search(state.q), &row/1)}}</tbody></table>
+      <table><tbody>{{Enum.map(Products.search(state.q), &row/1)}}</tbody></table>
     </form>
     <form method="post">
       <input name="name" aria-label="Name" maxlength="40">
       <button name="action" value="add">Add</button>
-      <output>{{place "error", state.error}}</output>
+      <output>{{state.error}}</output>
     </form>
     """
   end
 
   defp row(product) do
-    place("row-#{product.id}", ~HTML"""
-    <tr>
+    ~HTML"""
+    <tr id="product-{{product.id}}">
       <td><a href="/products/{{product.id}}">{{product.name}}</a></td>
-      <td>{{place "stock-#{product.id}", product.stock}}</td>
+      <td>{{product.stock}}</td>
       <td>
         <button name="less" value="{{product.id}}">-</button>
         <button name="more" value="{{product.id}}">+</button>
@@ -62,6 +62,6 @@ defmodule Shop.List do
         </dialog>
       </td>
     </tr>
-    """)
+    """
   end
 end

@@ -74,7 +74,7 @@ defmodule ARIA.Live.Page do
       join(%{
         name: name,
         module: module,
-        state: module.state(context),
+        state: module.init(context),
         # The page of the browser: its version, and then the page that the process sent.
         base: version,
         title: nil,
@@ -96,7 +96,7 @@ defmodule ARIA.Live.Page do
   end
 
   def handle_call({:show, module, context}, _from, page) do
-    state = module.state(context)
+    state = module.init(context)
 
     if document_hash(module, state) == document_hash(page.module, page.state) do
       page = %{page | module: module, state: state, url: path(context.url), changed: true}
@@ -170,7 +170,7 @@ defmodule ARIA.Live.Page do
 
   defp send_change(%{asked: true, changed: true, controller: %{}} = page) do
     {document, new} = Live.document(page.module, page.state)
-    title = Changes.title(document)
+    {title, hash} = Changes.document(document)
 
     html =
       if is_binary(page.base),
@@ -179,7 +179,7 @@ defmodule ARIA.Live.Page do
 
     # The change comes before the URL: the browser then shows the page of the URL.
     events = [
-      if(not page.opened, do: event("page", "#{page.name} #{Changes.shape_hash(document)}")),
+      if(not page.opened, do: event("page", "#{page.name} #{hash}")),
       if(title != page.title, do: event("title", title)),
       if(IO.iodata_length(html) > 0, do: change(new, html)),
       if(page.url, do: event("url", page.url))
@@ -210,7 +210,7 @@ defmodule ARIA.Live.Page do
   end
 
   defp document_hash(module, state),
-    do: state |> module.document({:safe, ""}) |> Changes.shape_hash()
+    do: module |> Live.document(state) |> elem(0) |> Changes.document() |> elem(1)
 
   defp path(url), do: URL.pathname(url) <> URL.search(url)
 end

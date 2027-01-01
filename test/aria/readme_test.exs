@@ -16,11 +16,11 @@ defmodule ARIA.ReadmeTest do
     router = Module.concat(__MODULE__, One.Router)
     conn = router.call(conn(:get, "/counter/41"), router.init([]))
     assert conn.status == 200
-    assert conn.resp_body =~ ~s(<output><?start name="count">41<?end></output>)
+    assert conn.resp_body =~ ~s(<output><?start name="1">41<?end></output>)
     assert conn.resp_body =~ "<title>Counter</title>"
 
     conn = router.call(conn(:post, "/counter/41", %{"add" => "1"}), router.init([]))
-    assert conn.resp_body =~ ~s(<output><?start name="count">42<?end></output>)
+    assert conn.resp_body =~ ~s(<output><?start name="1">42<?end></output>)
     [_all, script] = Regex.run(~r/<script type="module" src="(.*?)">/, conn.resp_body)
     conn = router.call(conn(:get, "/counter/41" <> script), router.init([]))
     assert conn.resp_body == File.read!("priv/static/live.js")
@@ -34,6 +34,6 @@ defmodule ARIA.ReadmeTest do
     |> compile("MyApp", "ARIA.ReadmeTest.Two")
 
     page = Module.concat(__MODULE__, Two.Counter)
-    assert page.call(conn(:get, "/"), []).resp_body =~ ~s(<?start name="count">0<?end>)
+    assert page.call(conn(:get, "/"), []).resp_body =~ ~s(<?start name="1">0<?end>)
   end
 end

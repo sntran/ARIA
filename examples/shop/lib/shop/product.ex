@@ -7,7 +7,7 @@ defmodule Shop.Product do
 
   # The router gives the parameters of the route.
   @impl ARIA.Live
-  def state(%{params: %{"id" => id}}), do: id
+  def init(%{params: %{"id" => id}}), do: id
 
   @impl ARIA.Live
   def channels(_id), do: ["products"]
@@ -37,7 +37,7 @@ defmodule Shop.Product do
   end
 
   # A component is a function. Its shadow root has the look: the browser makes it from the
-  # HTML, with no script. The text, the controls, and the places stay in the page.
+  # HTML, with no script. The text and the controls stay in the page.
   defp card(product) do
     ~HTML"""
     <product-card>
@@ -53,7 +53,7 @@ defmodule Shop.Product do
         <details><summary>Delivery</summary>Two days.</details>
       </template>
       <h1 slot="title">{{product.name}}</h1>
-      <output slot="stock" id="stock">{{place "stock", product.stock}}</output>
+      <output slot="stock" id="stock">{{product.stock}}</output>
       <div slot="stock">
         <button command="--less" commandfor="stock" value="1" aria-label="One less">-</button>
         <button command="--more" commandfor="stock" value="1" aria-label="One more">+</button>

@@ -149,7 +149,7 @@ defmodule ARIA.LiveTest do
     refute_received {_tag, "change", _html}
 
     assert {204, ""} = post(url <> "/products", %{"more" => "1"}, list.headers)
-    [stock_1, stock] = for name <- ["stock-1", "stock"], do: change(name, 6)
+    [stock_1, stock] = for name <- ["1.product-1.2", "1.2"], do: change(name, 6)
     assert_receive {:list, "change", ^stock_1}
     assert_receive {:product, "change", ^stock}
   end
@@ -159,13 +159,13 @@ defmodule ARIA.LiveTest do
     page = open(url, :a)
     _other = open(url, :b)
     assert {204, ""} = post(url, %{"action" => "add", "name" => ""}, page.headers)
-    error = change("error", "Write a name.")
+    error = change("2", "Write a name.")
     assert_receive {:a, "change", ^error}
     assert {204, ""} = post(url, %{"action" => "add", "name" => "<b>\r\n1\r2\n3"}, page.headers)
     assert_receive {:a, "change", html}
-    assert html =~ change("error", "") and html =~ "Delete &#60;b&#62;\n1\n2\n3?"
+    assert html =~ change("2", "") and html =~ "&#60;b&#62;\n1\n2\n3<?end>?"
     assert_receive {:b, "change", html}
-    assert html =~ "&#60;b&#62;" and not (html =~ "error")
+    assert html =~ "&#60;b&#62;" and not (html =~ ~s(for="2"))
   end
 
   test "a link shows a different page in the same stream", %{url: url} do
@@ -182,13 +182,13 @@ defmodule ARIA.LiveTest do
     assert show.("/products/2") == 204
     assert {"title", "Black tea"} = next(:a)
     assert {"change", html} = next(:a)
-    assert html =~ ~r/^<template for="page">.*<h1 slot="title">Black tea/s
+    assert html =~ ~r/^<template for="page">.*<h1 slot="title"><\?start name="1.1">Black tea/s
     assert {"url", "/products/2"} = next(:a)
 
     # The form goes to the new page.
     assert {204, ""} = post(url <> "/products/2", %{"less" => "2"}, page.headers)
     assert_receive {:a, "change", html}
-    assert html == change("stock", 3)
+    assert html == change("1.2", 3)
 
     # A page with a different document, and a URL that is no page.
     assert show.("/echo/1") == 205
@@ -201,8 +201,8 @@ defmodule ARIA.LiveTest do
     assert Headers.get(headers, "vary") =~ "accept, aria-live"
     [_, shape] = Regex.run(~r/version="(\d+)\./, html)
     open(url <> "/products", :a, shape <> ".1")
-    assert_receive {:a, "change", ~s(<template for="rows">) <> places}
-    assert places =~ change("error", "")
+    assert_receive {:a, "change", ~s(<template for="1">) <> places}
+    assert places =~ change("2", "")
     open(url <> "/products?q=tea", :b, "1.1")
     assert_receive {:b, "change", ~s(<template for="page">) <> _page}
     assert_receive {:b, "url", "/products?q=tea"}
@@ -212,9 +212,9 @@ defmodule ARIA.LiveTest do
     url = url <> "/products"
     assert {303, ""} = post(url, %{"more" => "1"})
     assert {200, html, _headers} = request(url)
-    assert shows?(html, "stock-1", 6)
+    assert shows?(html, "1.product-1.2", 6)
     assert {200, html} = post(url, %{"action" => "add", "name" => ""})
-    assert shows?(html, "error", "Write a name.")
+    assert shows?(html, "2", "Write a name.")
     assert {200, "", _headers} = request(url, method: "HEAD")
   end
 
@@ -425,6 +425,12 @@ defmodule ARIA.LiveTest do
     assert Headers.get(headers, "cache-control") == "no-cache"
     assert {200, html, _headers} = request(url <> "/products?q=1&aria-script=")
     assert html =~ "<h1>Products</h1>"
+  end
+
+  test "a page is a plug with options, and its callback gets only a context" do
+    assert Echo.init([]) == []
+    assert Echo.init(:options) == :options
+    assert Text.place(%{}) == nil
   end
 
   test "a page is a handler of Web" do

@@ -8,7 +8,7 @@ the tag for it.
 | Part | What it does |
 | --- | --- |
 | `ARIA.Live` | A page that shows each change at once: a click of the user, and a change of a different user. |
-| `ARIA.Template` | The templates, with the places of a page that can change. |
+| `ARIA.Template` | The templates. The library finds the values that change. |
 | [Components](guides/components.md) | Functions that give HTML, with a declarative shadow root for the look. |
 
 ## A page
@@ -19,7 +19,7 @@ defmodule MyApp.Counter do
 
   # The first request, a new connection, or a link to this page.
   @impl ARIA.Live
-  def state(%{params: %{"start" => start}}), do: String.to_integer(start)
+  def init(%{params: %{"start" => start}}), do: String.to_integer(start)
 
   # A form or a command.
   @impl ARIA.Live
@@ -31,7 +31,7 @@ defmodule MyApp.Counter do
     ~HTML"""
     <h1>Counter</h1>
     <form method="post">
-      <output>{{place "count", count}}</output>
+      <output>{{count}}</output>
       <button name="add" value="1">Add one</button>
     </form>
     """
@@ -44,7 +44,7 @@ defmodule MyApp.Counter do
     <!doctype html>
     <html lang="en">
       <head>
-        <title>{{title "Counter"}}</title>
+        <title>Counter</title>
       </head>
       <body>{{page}}</body>
     </html>
@@ -53,12 +53,13 @@ defmodule MyApp.Counter do
 end
 ```
 
-`{{value}}` is an expression of Elixir: see `ARIA.Template`.
+`{{value}}` is an expression of Elixir: see `ARIA.Template`. In a loop, give each item
+an `id`.
 
-One click sends the form, and the server sends only the place that is different:
+One click sends the form, and the server sends only the value that is different:
 
 ```html
-<template for="count"><?start name="count">1<?end></template>
+<template for="1"><?start name="1">1<?end></template>
 ```
 
 A screen reader reads the new number, because `<output>` is a live region of WAI-ARIA.

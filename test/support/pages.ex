@@ -22,7 +22,7 @@ defmodule ARIA.Test.Counter do
   end
 
   @impl ARIA.Live
-  def state(%{params: params}), do: params["url"] || "0"
+  def init(%{params: params}), do: params["url"] || "0"
 
   @impl ARIA.Live
   def channels(_url), do: [Agent.get(__MODULE__, &elem(&1, 0))]
@@ -42,10 +42,10 @@ defmodule ARIA.Test.Counter do
   end
 
   @impl ARIA.Live
-  def render(url), do: ~HTML|{{place "url", url}} {{place "data", data()}}|
+  def render(url), do: ~HTML|{{url}} {{data()}}|
 
   @impl ARIA.Live
-  def document(url, page), do: ~HTML|<title>{{title "Page #{url}"}}</title>{{page}}|
+  def document(url, page), do: ~HTML|<title>Page {{url}}</title>{{page}}|
 end
 
 defmodule ARIA.Test.Patch do
@@ -79,7 +79,7 @@ defmodule ARIA.Test.Echo do
   use ARIA.Live
 
   @impl ARIA.Live
-  def state(%{url: url, params: params, assigns: assigns}),
+  def init(%{url: url, params: params, assigns: assigns}),
     do: %{
       url: Web.URL.href(url),
       params: params,
@@ -108,7 +108,7 @@ defmodule ARIA.Test.Echo do
   defp log(state, item), do: %{state | log: state.log ++ [item]}
 
   @impl ARIA.Live
-  def render(state), do: ~HTML|<pre>{{place "state", inspect(state, limit: :infinity)}}</pre>|
+  def render(state), do: ~HTML|<pre>{{inspect(state, limit: :infinity)}}</pre>|
 
   @impl ARIA.Live
   def document(_state, page), do: ~HTML|<!doctype html><title>Echo</title>{{page}}|
@@ -120,7 +120,10 @@ defmodule ARIA.Test.Text do
   use ARIA.Live
 
   @impl ARIA.Live
-  def state(_context), do: nil
+  def init(_context), do: nil
+
+  # A page can use the names of the internal functions.
+  def place(context), do: init(context)
 
   @impl ARIA.Live
   def render(nil), do: ~HTML|text|
