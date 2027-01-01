@@ -14,9 +14,6 @@ defmodule Board.TicketPage do
       id: id,
       user: Board.Session.user(request),
       form: nil,
-      # A form with no script (POST) must give the state of the URL again: it does not count.
-      counts: request.method == "GET",
-      sent: 0,
       note: nil
     }
 
@@ -60,7 +57,7 @@ defmodule Board.TicketPage do
 
   def submit(%{"comment" => text}, state) do
     case run(state, %{"action" => "comment", "text" => text}) do
-      {:ok, _ticket} -> sent(%{state | note: nil})
+      {:ok, _ticket} -> {:reset, %{state | note: nil}}
       {:error, error} -> %{state | note: error}
     end
   end
@@ -72,10 +69,6 @@ defmodule Board.TicketPage do
 
   # A user can send each field, also one that the page does not have.
   def submit(_fields, state), do: state
-
-  # A new `id` after each comment makes a new form, thus the input is empty.
-  defp sent(%{counts: true} = state), do: %{state | sent: state.sent + 1}
-  defp sent(state), do: state
 
   defp run(state, action),
     do: Tickets.run(Map.merge(action, %{"id" => state.id, "by" => state.user}))
@@ -111,7 +104,7 @@ defmodule Board.TicketPage do
       {{Layout.note(state.note)}}
       <%= if ticket do %>
         <%= if state.form do %>{{edit_form(state.form)}}<% else %>{{text(ticket, state)}}<% end %>
-        {{comments(ticket.comments, state.sent)}}
+        {{comments(ticket.comments)}}
       <% else %>
         <h1 class="text-2xl font-semibold">This ticket does not exist.</h1>
       <% end %>
@@ -152,14 +145,14 @@ defmodule Board.TicketPage do
     """
   end
 
-  defp comments(comments, sent) do
+  defp comments(comments) do
     ~HTML"""
     <section aria-labelledby="comments" class="space-y-3 border-t border-stone-200 pt-6 dark:border-stone-800">
       <h2 id="comments" class="font-semibold">Comments</h2>
       <ol role="log" aria-labelledby="comments" class="space-y-3">
         {{for {comment, number} <- Enum.with_index(comments, 1), do: comment(comment, number)}}
       </ol>
-      <form id="comment-form-{{sent}}" method="post" class="flex gap-2 text-sm">
+      <form method="post" class="flex gap-2 text-sm">
         <input id="new-comment" name="comment" aria-label="New comment" required maxlength="4000" class="{{Layout.input()}} grow">
         <button class="{{Layout.main_button()}}">Send</button>
       </form>

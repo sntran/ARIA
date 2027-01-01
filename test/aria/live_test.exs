@@ -171,7 +171,8 @@ defmodule ARIA.LiveTest do
     assert {204, ""} = post(url, %{"action" => "add", "name" => ""}, page.headers)
     error = change("3", "Write a name.")
     assert_receive {:a, "change", ^error}
-    assert {204, ""} = post(url, %{"action" => "add", "name" => "<b>\r\n1\r2\n3"}, page.headers)
+    # The browser resets the form.
+    assert {205, ""} = post(url, %{"action" => "add", "name" => "<b>\r\n1\r2\n3"}, page.headers)
     assert_receive {:a, "change", html}
     assert html =~ change("3", "") and html =~ "&#60;b&#62;\n1\n2\n3<?end>?"
     assert_receive {:b, "change", html}
@@ -373,8 +374,10 @@ defmodule ARIA.LiveTest do
   defp chunk(reader), do: Web.await(ReadableStreamDefaultReader.read(reader))
   defp again(id), do: stream("old/1", %{"last-event-id" => id})
 
+  defp aria_live(id), do: %{"aria-live" => name(id)}
+
   defp click(id),
-    do: visit(%{}, method: "POST", body: form("a"), headers: %{"aria-live" => name(id)}).status
+    do: visit(%{}, method: "POST", body: form("a"), headers: aria_live(id)).status
 
   # The timer of a page that waits, or of its next ping, is at its end.
   defp end_timer(page) do
@@ -554,6 +557,27 @@ defmodule ARIA.LiveTest do
     :ok = :pg.leave(Page, :waiting, List.duplicate(self(), 1_000))
   end
 
+  test "a form that the page resets has the status 205" do
+    {page, first, _html} = load()
+    {200, reader} = stream(first)
+    [_, id] = Regex.run(~r/^id: (.*)$/m, chunk(reader).value)
+    send = fn body -> visit(%{}, method: "POST", body: body, headers: aria_live(id)) end
+    assert send.(form("a")).status == 204
+    assert chunk(reader).value =~ change("1", 1)
+    response = send.(URLSearchParams.new(%{"reset" => "1"}))
+    assert {response.status, response.body} == {205, nil}
+    assert chunk(reader).value =~ change("1", 2)
+    assert :sys.get_state(page).state.count == 2
+
+    # With no script, the new page has an empty form.
+    response = visit(%{}, method: "POST", body: URLSearchParams.new(%{"reset" => "1"}))
+    assert response.status == 200
+    assert shows?(Web.await(Response.text(response)), "1", 1)
+
+    assert visit(%{}, method: "POST", body: URLSearchParams.new(%{"reset" => "same"})).status ==
+             303
+  end
+
   test "a page with an error of a form keeps it in its stream" do
     html = Web.await(Response.text(visit(%{}, method: "POST", body: form("a"))))
     assert shows?(html, "1", 1)
@@ -677,7 +701,9 @@ defmodule ARIA.LiveTest do
   end
 
   test "the page has the script, and gives it", %{url: url} do
-    file = File.read!("priv/static/live.js")
+    lines = "priv/static/live.js" |> File.read!() |> String.split("\n")
+    file = lines |> Enum.reject(&(&1 =~ ~r{^ *//})) |> Enum.join("\n")
+    refute file =~ "// "
 
     for path <- ["/products", "/text"] do
       assert {200, html, _headers} = request(url <> path <> "?q=tea")

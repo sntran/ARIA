@@ -23,7 +23,7 @@ defmodule ARIA.ReadmeTest do
     assert conn.resp_body =~ ~s(<output><?start name="1">42<?end></output>)
     [_all, script] = Regex.run(~r/<script type="module" src="(.*?)">/, conn.resp_body)
     conn = router.call(conn(:get, "/counter/41" <> script), router.init([]))
-    assert conn.resp_body == File.read!("priv/static/live.js")
+    assert conn.resp_body =~ "new EventSource("
   end
 
   test "the page in the documentation of ARIA.Live" do

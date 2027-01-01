@@ -164,7 +164,8 @@ defmodule ARIA.Live do
 
   @path Path.join([__DIR__, "..", "..", "priv", "static", "live.js"])
   @external_resource @path
-  @script File.read!(@path)
+  # The browser gets the script with no comments.
+  @script Regex.replace(~r/^ *\/\/.*\n/m, File.read!(@path), "")
   @script_url "?aria-script=" <> Base.encode16(:crypto.hash(:sha256, @script), case: :lower)
 
   @typedoc "The state of a page: any term."
@@ -208,8 +209,21 @@ defmodule ARIA.Live do
   The new state after a form or a command. A command
   `<button command="--more" value="3">` gives `%{"more" => "3"}`. A user can send each
   value, also one that no button of the page has.
+
+  The form keeps the text of the user. With `{:reset, state}`, the browser resets the form:
+  each field gets the value of its HTML again, as after `<button type="reset">`. Use it
+  after a form for a new item, and not after an error:
+
+      def submit(%{"comment" => text}, state) do
+        case Comments.add(text) do
+          :ok -> {:reset, %{state | error: nil}}
+          {:error, error} -> %{state | error: error}
+        end
+      end
+
+  The text that the user types while the form is on its way stays.
   """
-  @callback submit(fields(), state()) :: state()
+  @callback submit(fields(), state()) :: state() | {:reset, state()}
 
   @doc """
   The names of the channels of a page. Each message of a `Web.BroadcastChannel` with one

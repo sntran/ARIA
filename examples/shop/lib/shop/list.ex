@@ -19,7 +19,14 @@ defmodule Shop.List do
   def submit(%{"more" => id}, state), do: done(Products.add_stock(id, "1"), state)
   def submit(%{"less" => id}, state), do: done(Products.add_stock(id, "1", -1), state)
   def submit(%{"delete" => id}, state), do: done(Products.delete(id), state)
-  def submit(%{"action" => "add", "name" => name}, state), do: done(Products.add(name), state)
+
+  # After a new product, the form is empty. After an error, it keeps the name.
+  def submit(%{"action" => "add", "name" => name}, state) do
+    case done(Products.add(name), state) do
+      %{error: ""} = state -> {:reset, state}
+      state -> state
+    end
+  end
 
   defp done(:ok, state), do: %{state | error: ""}
   defp done(error, state), do: %{state | error: error}

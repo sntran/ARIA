@@ -24,6 +24,7 @@ one file, with no Node.js. It needs Erlang/OTP 29 and Elixir 1.20.
 | `mount/3`, two times, and `connected?/1` | `init/1`, one time | | `home.ex` |
 | A new `mount/3` after a lost connection | The same process: the state stays for 15 seconds | Server-sent events, `Last-Event-ID` | |
 | `phx-click`, `phx-submit` | A form with the method POST | HTML forms | `home.ex` |
+| A new `id`, or a hook, for an empty form | `{:reset, state}` from `submit/2` | Status 205, `form.reset()` | `home.ex` |
 | `phx-change` of a search | A form with the method GET: each key changes the URL | Navigation API | `home.ex` |
 | `<.link patch>`, `<.link navigate>` | `<a href>` | Navigation API | `home.ex` |
 | `stream/4` | A `for` in the template, with an `id` for each item | `<template for>` | `home.ex` |

@@ -25,10 +25,7 @@ defmodule Board.Home do
       user: user,
       query: URLSearchParams.get(search, "q") || "",
       all: URLSearchParams.get(search, "all"),
-      note: nil,
-      # A form with no script (POST) must give the state of the URL again: it does not count.
-      counts: request.method == "GET",
-      added: 0
+      note: nil
     }
   end
 
@@ -40,7 +37,7 @@ defmodule Board.Home do
 
   def submit(%{"title" => title}, state) do
     state = run(state, %{"action" => "add", "title" => title})
-    if state.counts and state.note == nil, do: %{state | added: state.added + 1}, else: state
+    if state.note, do: state, else: {:reset, state}
   end
 
   def submit(%{"move" => move}, state) when is_binary(move) do
@@ -113,7 +110,7 @@ defmodule Board.Home do
       <h2 id="{{id}}-name" class="mb-3 flex items-center gap-2 px-1 text-sm font-semibold">
         {{name}} <span class="rounded-full bg-stone-300/70 px-2 text-xs tabular-nums dark:bg-stone-800">{{count}}</span>
       </h2>
-      <%= if id == "todo" do %>{{add_form(state.added)}}<% end %>
+      <%= if id == "todo" do %>{{add_form()}}<% end %>
       <ol class="space-y-2">{{for ticket <- tickets, do: card(ticket)}}</ol>
       <%= if count > limit do %>
         <a href="/?{{URLSearchParams.to_string(URLSearchParams.new(%{q: state.query, all: id}))}}" class="mt-3 block rounded-md p-1 text-center text-sm underline">Show more</a>
@@ -122,10 +119,9 @@ defmodule Board.Home do
     """
   end
 
-  # A new `id` after each ticket makes a new form, thus the input is empty.
-  defp add_form(added) do
+  defp add_form do
     ~HTML"""
-    <form id="add-{{added}}" method="post" class="mb-3 flex gap-2 text-sm">
+    <form method="post" class="mb-3 flex gap-2 text-sm">
       <input id="title" name="title" aria-label="Title of a new ticket" placeholder="New ticket" required maxlength="120" class="{{Layout.input()}} min-w-0 grow">
       <button class="{{Layout.main_button()}}">Add</button>
     </form>

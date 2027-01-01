@@ -2,7 +2,7 @@
 
 Accessible Rich Internet Applications for Elixir, with Web Standards. The library
 uses [Web](https://github.com/sntran/web), and works with each server that Plug
-supports. A page needs no build step. It loads one script of 4 KB (compressed), and adds
+supports. A page needs no build step. It loads one script of 3 KB (compressed), and adds
 the tag for it.
 
 | Part | What it does |
@@ -62,6 +62,9 @@ One click sends the form, and the server sends only the value that is different:
 ```html
 <template for="1"><?start name="1">1<?end></template>
 ```
+
+A form keeps the text of the user. For a new comment or a new product, give
+`{:reset, state}` from `submit/2`: the browser then resets the form.
 
 A screen reader reads the new number, because `<output>` is a live region of WAI-ARIA.
 With no script, the browser sends the same form, and gets the page.

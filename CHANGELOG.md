@@ -15,6 +15,8 @@ The first version:
 - A change keeps the focus: it goes to the new element with the same `id`, or to its nearest
   parent with an `id`.
 - One process for a page: `init/1` runs one time for a page that the user opens.
+- `{:reset, state}` from `submit/2` resets the form in the browser: a form for a new item is
+  empty after its work.
 - The browser connects again by itself after a lost connection. The process waits 15 seconds
   for it, thus the state and the typed text stay.
 - The process of a page stops at once when the user closes the page.

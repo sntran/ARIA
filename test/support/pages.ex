@@ -153,6 +153,8 @@ defmodule ARIA.Test.Visit do
 
   @impl ARIA.Live
   def submit(%{"same" => _}, state), do: state
+  def submit(%{"reset" => "same"}, state), do: {:reset, state}
+  def submit(%{"reset" => _}, state), do: {:reset, %{state | count: state.count + 1}}
   def submit(_fields, state), do: %{state | count: state.count + 1}
 
   @impl ARIA.Live

@@ -99,8 +99,8 @@ defmodule ARIA.Live.Page do
   end
 
   @doc """
-  Gives the fields of a form to the page with this name. The result is a status: 204, or
-  410 for a page with no process.
+  Gives the fields of a form to the page with this name. The result is a status: 204, 205
+  when the browser must reset the form, or 410 for a page with no process.
   """
   def submit(name, fields), do: call(name, {:submit, fields})
 
@@ -193,7 +193,8 @@ defmodule ARIA.Live.Page do
   defp first({:html, nil, keep}, _context, page), do: first_html(page, keep)
 
   defp first({:html, fields, keep}, context, page) do
-    page = %{page | state: page.module.submit(fields, page.state)}
+    {_status, state} = submit(page.module, fields, page.state)
+    page = %{page | state: state}
 
     # The URL gives this state again: after a redirect, a reload does not send the form.
     if page.state == page.module.init(context),
@@ -231,8 +232,9 @@ defmodule ARIA.Live.Page do
   def handle_call({:pull, _old}, _from, page), do: {:reply, :end, page}
 
   def handle_call({:submit, fields}, _from, page) do
-    page = join(%{page | state: page.module.submit(fields, page.state), changed: true})
-    {:reply, 204, send_change(page)}
+    {status, state} = submit(page.module, fields, page.state)
+    page = join(%{page | state: state, changed: true})
+    {:reply, status, send_change(page)}
   end
 
   def handle_call({:show, module, context}, _from, page) do
@@ -322,6 +324,14 @@ defmodule ARIA.Live.Page do
   end
 
   defp start_timer(page, time), do: %{page | timer: :erlang.start_timer(time, self(), :page)}
+
+  # The status 205 is "Reset Content". With no script, the new page has an empty form.
+  defp submit(module, fields, state) do
+    case module.submit(fields, state) do
+      {:reset, state} -> {205, state}
+      state -> {204, state}
+    end
+  end
 
   defp message(module, data, state) do
     if function_exported?(module, :message, 2), do: module.message(data, state), else: state
