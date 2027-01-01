@@ -98,7 +98,7 @@ function here(form, method, submitter) {
 }
 
 // `<button command="--more" commandfor="stock" value="3">` sends the same fields as the
-// button of a form `<button name="more" value="3">`. An island can also make this event.
+// button of a form `<button name="more" value="3">`.
 document.addEventListener("command", ({ command, source }) => {
   if (!command.startsWith("--") || !live.contains(source)) return;
   send(new URLSearchParams({ [command.slice(2)]: source.value ?? "" }));
@@ -148,18 +148,22 @@ function patch(html) {
     // The HTML parser puts the content of each `<template for>` in its place.
     const writer = live.streamAppendHTMLUnsafe().getWriter();
     writer.write(html);
-    return writer.close().then(removeTemplates);
+    return writer.close().then(() => {
+      // A template whose place is not in this page stays at the end.
+      for (const template of live.querySelectorAll(":scope > template[for]")) missing(template);
+    });
   } else {
     const templates = document.createElement("template");
     // This method also makes the shadow root of `<template shadowrootmode>`.
     templates.setHTMLUnsafe ? templates.setHTMLUnsafe(html) : (templates.innerHTML = html);
-    for (const template of templates.content.children) replace(template);
+    for (const template of [...templates.content.children]) replace(template);
   }
 }
 
-// A template whose place is not in this page stays at the end of `<aria-live>`.
-function removeTemplates() {
-  for (const template of live.querySelectorAll(":scope > template[for]")) template.remove();
+// For example, a place in a shadow root: see the guide "Components".
+function missing(template) {
+  template.remove();
+  reportError(new Error(`The page has no place "${template.getAttribute("for")}".`));
 }
 
 // The other functions are for a browser that does not have `<template for>`. They
@@ -178,6 +182,7 @@ function replace(template) {
     range.insertNode(template.content);
     return;
   }
+  missing(template);
 }
 
 // The text of a marker, such as `?end`. Such a browser reads it as a comment.

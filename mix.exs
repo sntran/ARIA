@@ -16,7 +16,7 @@ defmodule ARIA.MixProject do
       description: @description,
       name: "ARIA",
       source_url: @repo_url,
-      docs: [main: "readme", extras: ["README.md", "guides/islands.md", "CONTRIBUTING.md"]],
+      docs: [main: "readme", extras: ["README.md", "guides/components.md", "CONTRIBUTING.md"]],
       package: [
         licenses: ["Apache-2.0"],
         links: %{"GitHub" => @repo_url},
@@ -57,6 +57,6 @@ defmodule ARIA.MixProject do
     [precommit: ["format", "credo --strict", "coveralls --warnings-as-errors"]]
   end
 
-  defp elixirc_paths(:test), do: ["lib", "test/support"]
+  defp elixirc_paths(:test), do: ["lib", "test/support", "examples/shop/lib"]
   defp elixirc_paths(_env), do: ["lib"]
 end

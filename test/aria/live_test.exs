@@ -150,10 +150,9 @@ defmodule ARIA.LiveTest do
     refute_received {_tag, "change", _html}
 
     assert {204, ""} = post(url <> "/products", %{"more" => "1"}, list.headers)
-    [stock_1, stock, picker] = for name <- ["stock-1", "stock", "picker"], do: change(name, 6)
+    [stock_1, stock] = for name <- ["stock-1", "stock"], do: change(name, 6)
     assert_receive {:list, "change", ^stock_1}
-    assert_receive {:product, "change", html}
-    assert html == stock <> picker
+    assert_receive {:product, "change", ^stock}
   end
 
   test "the error of a form is only in its page, and goes away", %{url: url} do
@@ -184,13 +183,13 @@ defmodule ARIA.LiveTest do
     assert show.("/products/2") == 204
     assert {"title", "Black tea"} = next(:a)
     assert {"change", html} = next(:a)
-    assert html =~ ~r/^<template for="page">.*<h1>Black tea/s
+    assert html =~ ~r/^<template for="page">.*<h1 slot="title">Black tea/s
     assert {"url", "/products/2"} = next(:a)
 
     # The form goes to the new page.
     assert {204, ""} = post(url <> "/products/2", %{"less" => "2"}, page.headers)
     assert_receive {:a, "change", html}
-    assert html == change("stock", 3) <> change("picker", 3)
+    assert html == change("stock", 3)
 
     # A page with a different document, and a URL that is no page.
     assert show.("/echo/1") == 205
@@ -218,6 +217,20 @@ defmodule ARIA.LiveTest do
     assert {200, html} = post(url, %{"action" => "add", "name" => ""})
     assert shows?(html, "error", "Write a name.")
     assert {200, "", _headers} = request(url, method: "HEAD")
+  end
+
+  test "the location after a form is relative" do
+    for {url, location} <- [
+          {"/products?q=tea", "./products?q=tea"},
+          {"/", "./"},
+          {"//example.com", "./example.com"},
+          {"/a/b:c", "./b:c"}
+        ] do
+      body = URLSearchParams.new(%{"same" => "1"})
+      request = Web.Request.new("http://localhost" <> url, method: "POST", body: body)
+      response = Live.fetch(Echo, request)
+      assert {response.status, Headers.get(response.headers, "location")} == {303, location}
+    end
   end
 
   test "a page of a different site cannot send a form", %{url: url} do
@@ -371,23 +384,22 @@ defmodule ARIA.LiveTest do
 
   @tag :capture_log
   test "a fault ends the stream, and the browser gets a new page", %{url: url} do
-    page = open(url <> "/products", :a)
-    assert {500, _text} = post(url <> "/products", %{"more" => "text"}, page.headers)
+    url = url <> "/echo/1"
+    page = open(url, :a)
+    assert {500, _text} = post(url, %{"file" => "no file"}, page.headers)
     assert_receive {:a, "end"}
-    assert {410, ""} = post(url <> "/products", %{"more" => "1"}, page.headers)
+    assert {410, ""} = post(url, %{"a" => "1"}, page.headers)
 
-    page = open(url <> "/products", :b)
-    assert {204, ""} = post(url <> "/products", %{"more" => "1"}, page.headers)
-    stock = change("stock-1", 6)
-    assert_receive {:b, "change", ^stock}
+    page = open(url, :b)
+    assert {204, ""} = post(url, %{"a" => "1"}, page.headers)
+    assert_receive {:b, "change", html}
+    assert text(html) =~ ~s(log: [%{"a" => "1"}])
   end
 
-  test "the scripts of the library", %{url: url} do
-    for file <- ["live.js", "islands.js"] do
-      assert {200, script, headers} = request("#{url}/aria/#{file}")
-      assert script == File.read!("priv/static/#{file}")
-      assert Headers.get(headers, "content-type") == "text/javascript"
-    end
+  test "the script of the library", %{url: url} do
+    assert {200, script, headers} = request(url <> "/aria/live.js")
+    assert script == File.read!("priv/static/live.js")
+    assert Headers.get(headers, "content-type") == "text/javascript"
 
     assert {404, _text, _headers} = request(url <> "/aria/none.js")
     request = Web.Request.new(url <> "/aria/live.js", method: "POST")

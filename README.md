@@ -2,13 +2,14 @@
 
 Accessible rich interactive applications for Elixir, with Web Standards. The library
 uses [Web](https://github.com/sntran/web), and works with each server that Plug
-supports. The page needs no build step and no JavaScript framework.
+supports. A page needs no build step, and loads one script, `live.js`, of 3 KB
+(compressed).
 
 | Part | What it does |
 | --- | --- |
 | `ARIA.Live` | A page that shows each change at once: a click of the user, and a change of a different user. |
 | `ARIA.Template` | The templates, with the places of a page that can change. |
-| [Islands](guides/islands.md) | Custom elements for the work that stays in the browser. |
+| [Components](guides/components.md) | Functions that give HTML, with a declarative shadow root for the look. |
 
 ## A page
 
@@ -131,11 +132,13 @@ There is no release yet. The library needs Elixir 1.19 and Erlang/OTP 28, or lat
 ## Try it
 
 ```shell
+cd examples/shop
 mix deps.get
-mix run examples/shop.exs
+mix run --no-halt
 ```
 
-Open the page in two windows, and click in one of them.
+Open <http://localhost:4000> in two windows, and click in one of them. The
+[guide of the example](examples/shop/README.md) tells how to run it on Cloudflare Workers.
 
 ## The standards
 
@@ -145,5 +148,5 @@ Open the page in two windows, and click in one of them.
 | Server to browser | [Server-sent events](https://html.spec.whatwg.org/multipage/server-sent-events.html) |
 | Browser to server | Forms, and [commands](https://html.spec.whatwg.org/multipage/form-elements.html#attr-button-command) |
 | Links | [Navigation API](https://html.spec.whatwg.org/multipage/nav-history-apis.html#navigation-api) |
-| Islands | [Custom elements](https://html.spec.whatwg.org/multipage/custom-elements.html) and [import maps](https://html.spec.whatwg.org/multipage/webappapis.html#import-maps) |
+| Components | [Declarative shadow DOM](https://html.spec.whatwg.org/multipage/scripting.html#attr-template-shadowrootmode) |
 | Channels | [`BroadcastChannel`](https://html.spec.whatwg.org/multipage/web-messaging.html#broadcasting-to-other-browsing-contexts) |
