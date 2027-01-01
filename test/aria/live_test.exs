@@ -37,6 +37,7 @@ defmodule ARIA.LiveTest do
   alias ARIA.Live
   alias ARIA.Live.Page
   alias ARIA.Test.Echo
+  alias ARIA.Test.Rows
   alias ARIA.Test.Text
   alias ARIA.Test.Visit
   alias Web.AbortController
@@ -171,7 +172,8 @@ defmodule ARIA.LiveTest do
     assert {204, ""} = post(url, %{"action" => "add", "name" => ""}, page.headers)
     error = change("3", "Write a name.")
     assert_receive {:a, "change", ^error}
-    assert {204, ""} = post(url, %{"action" => "add", "name" => "<b>\r\n1\r2\n3"}, page.headers)
+    # The browser resets the form.
+    assert {205, ""} = post(url, %{"action" => "add", "name" => "<b>\r\n1\r2\n3"}, page.headers)
     assert_receive {:a, "change", html}
     assert html =~ change("3", "") and html =~ "&#60;b&#62;\n1\n2\n3<?end>?"
     assert_receive {:b, "change", html}
@@ -373,8 +375,10 @@ defmodule ARIA.LiveTest do
   defp chunk(reader), do: Web.await(ReadableStreamDefaultReader.read(reader))
   defp again(id), do: stream("old/1", %{"last-event-id" => id})
 
+  defp aria_live(id), do: %{"aria-live" => name(id)}
+
   defp click(id),
-    do: visit(%{}, method: "POST", body: form("a"), headers: %{"aria-live" => name(id)}).status
+    do: visit(%{}, method: "POST", body: form("a"), headers: aria_live(id)).status
 
   # The timer of a page that waits, or of its next ping, is at its end.
   defp end_timer(page) do
@@ -478,6 +482,111 @@ defmodule ARIA.LiveTest do
     assert click(id) == 410 and Process.alive?(page)
   end
 
+  # A page with a long list. The result has the function that does a form, and gives the next
+  # chunk of the stream.
+  defp open_rows(headers) do
+    fetch = fn query, init ->
+      Live.fetch(Rows, Web.Request.new("http://localhost/" <> query, init))
+    end
+
+    html = Web.await(Response.text(fetch.("", [])))
+    id = id(html)
+    accept = Map.put(headers, "accept", "text/event-stream")
+    response = fetch.("?aria-page=#{id}", headers: accept)
+    reader = ReadableStream.get_reader(response.body)
+    first = chunk(reader).value
+    [_, name] = Regex.run(~r/id: ([\w-]+)/, first)
+
+    act = fn field ->
+      init = [method: "POST", body: form(field), headers: %{"aria-live" => name}]
+      assert fetch.("", init).status == 204
+      chunk(reader).value
+    end
+
+    [page] = :pg.get_members(Page, name)
+    encoding = Headers.get(response.headers, "content-encoding")
+    %{page: page, name: name, first: first, act: act, encoding: encoding}
+  end
+
+  defp decompress(chunk), do: chunk |> :zstd.decompress() |> IO.iodata_to_binary()
+
+  test "a browser that can read Zstandard gets each event in its own frames" do
+    plain = open_rows(%{"accept-encoding" => "gzip, deflate"})
+    zstd = open_rows(%{"accept-encoding" => "gzip, deflate, br, zstd"})
+    assert {plain.encoding, zstd.encoding} == {nil, "zstd"}
+    assert decompress(zstd.first) =~ ~r/^retry: \d+\nid: #{zstd.name}\/[\d.]+\nevent: page\n/
+
+    # A small event becomes no smaller: it has a frame with no compression.
+    for field <- ["one", "all", "one"] do
+      {event, chunk} = {plain.act.(field), zstd.act.(field)}
+      assert decompress(chunk) == String.replace(event, plain.name, zstd.name)
+
+      if field == "one",
+        do: assert(byte_size(chunk) == byte_size(event) + 12),
+        else: assert(byte_size(chunk) * 5 < byte_size(event))
+    end
+  end
+
+  test "the name of the process is not in a compressed frame with the text of the page" do
+    %{act: act, name: name} = open_rows(%{"accept-encoding" => "zstd"})
+
+    <<0x28, 0xB5, 0x2F, 0xFD, 0xA0, size::little-32, _block::24, first::binary-size(size),
+      rest::binary>> = act.("all")
+
+    assert first =~ ~r/^id: #{name}\/[\d.]+\n$/
+    assert decompress(rest) =~ "row-300"
+    refute decompress(rest) =~ name
+  end
+
+  test "a browser can refuse Zstandard" do
+    for {value, encoding} <- [
+          {"zstd", "zstd"},
+          {"br;q=1.0, zstd;q=0.5", "zstd"},
+          {"zstd;q=0.01", "zstd"},
+          {"gzip, zstd; q=0", nil},
+          {"zstd;q=0.00, gzip", nil},
+          {"xzstd", nil},
+          {"", nil}
+        ] do
+      assert {value, open_rows(%{"accept-encoding" => value}).encoding} == {value, encoding}
+    end
+  end
+
+  test "a program with no page before gets the full page of its URL as the first event" do
+    init = [headers: %{"accept" => "text/event-stream"}]
+    response = Live.fetch(Echo, Web.Request.new("http://localhost/?q=tea", init))
+    event = chunk(ReadableStream.get_reader(response.body)).value
+    assert event =~ "event: page\n"
+    assert event =~ ~s(data: <template for="page">) and event =~ "http://localhost/?q=tea"
+  end
+
+  test "a page that waits has the parts of a long list in a small form" do
+    [one, two] = for _page <- 1..2, do: open_rows(%{})
+    base = fn page -> :sys.get_state(page).base end
+    parts = base.(one.page)
+    end_timer(one.page)
+    assert {:packed, data} = base.(one.page)
+    assert byte_size(data) * 10 < :erlang.external_size(parts)
+    end_timer(one.page)
+    assert base.(one.page) == {:packed, data}
+
+    # The same changes as in a page that did not wait.
+    for field <- ["one", "all"] do
+      change = one.act.(field)
+      assert change =~ "<template for="
+      assert String.replace(change, one.name, two.name) == two.act.(field)
+    end
+  end
+
+  test "the parts of a small page stay as they are while it waits" do
+    {page, id, _html} = load()
+    {200, _reader} = stream(id)
+    parts = :sys.get_state(page).base
+    assert is_list(parts)
+    end_timer(page)
+    assert :sys.get_state(page).base == parts
+  end
+
   test "after a link, the page comes back with its new URL" do
     {page, first, _html} = load()
     {200, reader} = stream(first)
@@ -552,6 +661,27 @@ defmodule ARIA.LiveTest do
     assert_received {:init, _page}
     refute chunk(reader).value =~ "<template"
     :ok = :pg.leave(Page, :waiting, List.duplicate(self(), 1_000))
+  end
+
+  test "a form that the page resets has the status 205" do
+    {page, first, _html} = load()
+    {200, reader} = stream(first)
+    [_, id] = Regex.run(~r/^id: (.*)$/m, chunk(reader).value)
+    send = fn body -> visit(%{}, method: "POST", body: body, headers: aria_live(id)) end
+    assert send.(form("a")).status == 204
+    assert chunk(reader).value =~ change("1", 1)
+    response = send.(URLSearchParams.new(%{"reset" => "1"}))
+    assert {response.status, response.body} == {205, nil}
+    assert chunk(reader).value =~ change("1", 2)
+    assert :sys.get_state(page).state.count == 2
+
+    # With no script, the new page has an empty form.
+    response = visit(%{}, method: "POST", body: URLSearchParams.new(%{"reset" => "1"}))
+    assert response.status == 200
+    assert shows?(Web.await(Response.text(response)), "1", 1)
+
+    assert visit(%{}, method: "POST", body: URLSearchParams.new(%{"reset" => "same"})).status ==
+             303
   end
 
   test "a page with an error of a form keeps it in its stream" do
@@ -677,7 +807,9 @@ defmodule ARIA.LiveTest do
   end
 
   test "the page has the script, and gives it", %{url: url} do
-    file = File.read!("priv/static/live.js")
+    lines = "priv/static/live.js" |> File.read!() |> String.split("\n")
+    file = lines |> Enum.reject(&(&1 =~ ~r{^ *//})) |> Enum.join("\n")
+    refute file =~ "// "
 
     for path <- ["/products", "/text"] do
       assert {200, html, _headers} = request(url <> path <> "?q=tea")

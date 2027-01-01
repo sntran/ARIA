@@ -100,10 +100,11 @@ function request(step) {
   return answer;
 }
 
-async function submit(href, body) {
+async function submit(href, body, reset) {
   if (connected && (await page)) {
     const { status } = await fetch(href, { method: "POST", body, headers: { "aria-live": name() } });
-    if (status === 204) return;
+    if (status === 205) reset?.();
+    if (status === 204 || status === 205) return;
     // After a fault, the form can have done its work: it does not go again.
     if (status !== 410) throw new Error(`The server answered the form with ${status}.`);
   }
@@ -112,9 +113,9 @@ async function submit(href, body) {
   if (!connected) location.reload();
 }
 
-const send = (body) => {
+const send = (body, reset) => {
   const { href } = url;
-  request(() => submit(href, body)).catch(reportError);
+  request(() => submit(href, body, reset)).catch(reportError);
 };
 
 // The fields of a form, with the button of the click. The form can also be in the document
@@ -126,7 +127,31 @@ document.addEventListener("submit", (event) => {
   event.preventDefault();
   const data = new FormData(form, submitter);
   const files = [...data.values()].some((value) => typeof value !== "string");
-  send(files ? data : new URLSearchParams(data));
+  send(files ? data : new URLSearchParams(data), resets(form));
+});
+
+// Gives the function that resets the form. The text that the user types after the click
+// stays, with no text of the form that the browser sent.
+function resets(form) {
+  const text = "textarea, input:not([type=file])";
+  const fields = [...form.elements].filter((field) => field.matches(text));
+  const sent = fields.map((field) => field.value);
+  return () => {
+    const typed = fields.map((field, index) => field.value.replace(sent[index], ""));
+    // In a form with a button of the name "reset", `form.reset` is that button.
+    HTMLFormElement.prototype.reset.call(form);
+    fields.forEach((field, index) => typed[index] && (field.value = typed[index]));
+  };
+}
+
+// A reset replaces the content of each `<output>` in the form, with the markers of its
+// places. Thus these elements are not in the form at that time: no form has this name.
+document.addEventListener("reset", ({ target: form }) => {
+  for (const output of [...form.elements].filter(({ localName }) => localName === "output")) {
+    const owner = output.getAttribute("form");
+    output.setAttribute("form", "aria-no-form");
+    setTimeout(() => owner === null ? output.removeAttribute("form") : output.setAttribute("form", owner));
+  }
 });
 
 // Tells if a form of the page has this method and the URL of the page. The attributes give

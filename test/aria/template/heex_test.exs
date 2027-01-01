@@ -79,7 +79,7 @@ defmodule ARIA.Template.HEExTest do
   use ExUnitProperties
 
   import ARIA.Template
-  import ARIA.Template.Engine, only: [parts: 1]
+  import ARIA.Template.Engine, only: [parts: 1, parts: 2]
   import ARIA.Test.Components
   import Phoenix.Component, only: [sigil_H: 2, live_component: 1]
   import Plug.Test
@@ -192,6 +192,9 @@ defmodule ARIA.Template.HEExTest do
     assert places(~HTML|<p>{{~H"<i>{@one}</i>"}}</p>|) == "<p>[1:<i>[1.1:1]</i>]</p>"
     assert places(~HTML|<p title="{{~H"{@one}"}}">|) == ~s(<p title="1">)
 
+    assert places(~HTML|<ul>{{[~H"<li>{@one}</li>", ~H"<li>{@one}</li>"]}}</ul>|) ==
+             "<ul>[1:[1.1:<li>[1.1.1:1]</li>][1.2:<li>[1.2.1:1]</li>][1-last]]</ul>"
+
     assert IO.iodata_to_binary(to_iodata(~H"<p>{@bold}</p>")) == "<p><b>1</b></p>"
 
     # The elements of a component.
@@ -210,7 +213,10 @@ defmodule ARIA.Template.HEExTest do
 
   property "the changes make the new page from the old page" do
     check all(old <- state(), new <- state(), max_runs: 200) do
-      [old, new] = for state <- [old, new], do: parts(page(state))
+      old = parts(page(old))
+      # A page that knows the page before it is the same page.
+      assert parts(page(new), old) == parts(page(new))
+      new = parts(page(new), old)
       [old_html, new_html] = for page <- [old, new], do: IO.iodata_to_binary(Changes.html(page))
       assert Patch.apply(old_html, Changes.changes(old, new)) == new_html
       version = old |> Changes.version("") |> String.trim_trailing(".")
@@ -285,7 +291,7 @@ defmodule ARIA.Template.HEExTest do
     # A different title is not a different document.
     [one, two] =
       for count <- [1, 2],
-          do: HEExPage |> ARIA.Live.document(%{count: count, title: "Count"}) |> elem(0)
+          do: ARIA.Live.document(HEExPage, %{count: count, title: "Count"})
 
     {changes, ^two} = Changes.document_changes(one, two)
 

@@ -10,6 +10,7 @@ defmodule ARIA.Live.Changes do
   # the same first hash have the same places.
 
   import ARIA.Template, only: [to_iodata: 1]
+  import ARIA.Template.Engine, only: [item: 1]
 
   # The first part of the names of the places in a document.
   @document "document."
@@ -51,7 +52,7 @@ defmodule ARIA.Live.Changes do
     end
   end
 
-  defp version(page), do: "#{hash(shape(page))}.#{hash(page)}"
+  defp version(page), do: "#{hash(shape(page))}.#{hash(digest(page))}"
 
   @doc """
   The HTML of the document around a page, with the markers of its places. In a document that
@@ -99,12 +100,14 @@ defmodule ARIA.Live.Changes do
 
   # The document with no values that are only for the first request.
   defp fixed({:initial, _value}), do: ""
+  defp fixed({:item, _, _, _, _} = item), do: item |> item() |> fixed()
   defp fixed({kind, name, parts}), do: {kind, name, fixed(parts)}
   defp fixed(parts) when is_list(parts), do: Enum.map(parts, &fixed/1)
   defp fixed(part), do: part
 
   # A place around the page has no markers: a change of it would remove the page.
   defp around({:page, _}, page, _path), do: page
+  defp around({:item, _, _, _, _} = item, page, path), do: around(item(item), page, path)
   defp around(parts, page, path) when is_list(parts), do: Enum.map(parts, &around(&1, page, path))
 
   defp around({kind, name, parts} = place, page, path) do
@@ -118,6 +121,8 @@ defmodule ARIA.Live.Changes do
   defp outer_places(parts, path) when is_list(parts),
     do: Enum.map(parts, &outer_places(&1, path))
 
+  defp outer_places({:item, _, _, _, _} = item, path), do: outer_places(item(item), path)
+
   defp outer_places({kind, name, parts} = place, path) do
     if page?(parts),
       do: outer_places(parts, inside(kind, name, path)),
@@ -129,11 +134,13 @@ defmodule ARIA.Live.Changes do
   defp frame({kind, name, parts}),
     do: if(page?(parts), do: [kind, name, frame(parts)], else: name)
 
+  defp frame({:item, _, _, _, _} = item), do: frame(item(item))
   defp frame({_kind, _value}), do: ""
   defp frame(parts) when is_list(parts), do: Enum.map(parts, &frame/1)
   defp frame(text), do: text
 
   defp page?({:page, _}), do: true
+  defp page?({:item, _, _, _, _} = item), do: page?(item(item))
   defp page?({_kind, _name, parts}), do: page?(parts)
   defp page?(parts) when is_list(parts), do: Enum.any?(parts, &page?/1)
   defp page?(_part), do: false
@@ -147,17 +154,16 @@ defmodule ARIA.Live.Changes do
     with :different <- compare(old, new, inside(kind, name, path)), do: patch(place, path)
   end
 
-  # When the items that stay have a new sequence, or no item stays, the list
-  # changes as one place.
+  # An item with the same values is the same: only the others get their parts.
+  defp compare({:item, _, _, _, _} = old, {:item, _, _, _, _} = new, path),
+    do: compare(item(old), item(new), path)
+
   defp compare({:list, name, old}, {:list, name, new} = list, path) do
     {before, now} = {names(old), names(new)}
-    removed = before -- now
-    stay = before -- removed
-    items = path <> name <> "."
 
-    if stay == now -- (now -- stay) and (stay != [] or old == []),
-      do: [Enum.map(removed, &template(items <> &1, "")), items(path <> name, old, new)],
-      else: patch(list, path)
+    if before == now,
+      do: Enum.zip_with(old, new, &compare(&1, &2, path <> name <> ".")),
+      else: compare_lists(list, old, {before, now}, path)
   end
 
   # A value that was a list, and is now a text.
@@ -174,14 +180,26 @@ defmodule ARIA.Live.Changes do
 
   defp compare(_old, _new, _path), do: :different
 
+  # When the items that stay have a new sequence, or no item stays, the list
+  # changes as one place.
+  defp compare_lists({:list, name, new} = list, old, {before, now}, path) do
+    removed = before -- now
+    stay = before -- removed
+    items = path <> name <> "."
+
+    if stay == now -- (now -- stay) and (stay != [] or old == []),
+      do: [Enum.map(removed, &template(items <> &1, "")), items(path <> name, old, new)],
+      else: patch(list, path)
+  end
+
   # A new item goes in front of the next item that stays: the two replace that
   # item. After the last one, the list has a marker.
   defp items(list, old, new) do
     path = list <> "."
-    old = Map.new(old, fn {:place, name, _parts} = item -> {name, item} end)
+    old = Map.new(old, &{elem(&1, 1), &1})
 
     {html, added} =
-      Enum.reduce(new, {[], []}, fn {:place, name, _parts} = item, {html, added} ->
+      Enum.reduce(new, {[], []}, fn {:item, name, _, _, _} = item, {html, added} ->
         case old do
           %{^name => same} when added == [] ->
             {[html, compare(same, item, path)], []}
@@ -202,7 +220,9 @@ defmodule ARIA.Live.Changes do
   defp patch({_kind, name, _parts} = place, path), do: template(path <> name, html(place, path))
   defp template(name, html), do: [~s(<template for="), name, ~s(">), html, "</template>"]
 
-  defp names(items), do: Enum.map(items, fn {:place, name, _parts} -> name end)
+  defp names(items), do: Enum.map(items, &elem(&1, 1))
+
+  defp html({:item, _, _, _, _} = item, path), do: html(item(item), path)
 
   defp html({:place, name, text}, path) when is_binary(text),
     do: [~s(<?start name="), path, name, ~s(">), text, "<?end>"]
@@ -246,6 +266,12 @@ defmodule ARIA.Live.Changes do
 
   defp places?(parts) when is_list(parts), do: Enum.any?(parts, &places?/1)
   defp places?(part), do: match?({_kind, _name, _parts}, part)
+
+  # The page with the hash of each item.
+  defp digest({:list, name, items}), do: [name | Enum.map(items, &elem(&1, 4))]
+  defp digest({kind, name, parts}), do: [kind, name, digest(parts)]
+  defp digest(parts) when is_list(parts), do: Enum.map(parts, &digest/1)
+  defp digest(part), do: part
 
   defp hash(term), do: :erlang.phash2(term, 4_294_967_296)
 end

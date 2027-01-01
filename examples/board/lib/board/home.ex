@@ -25,10 +25,7 @@ defmodule Board.Home do
       user: user,
       query: URLSearchParams.get(search, "q") || "",
       all: URLSearchParams.get(search, "all"),
-      note: nil,
-      # A form with no script (POST) must give the state of the URL again: it does not count.
-      counts: request.method == "GET",
-      added: 0
+      note: nil
     }
   end
 
@@ -40,7 +37,7 @@ defmodule Board.Home do
 
   def submit(%{"title" => title}, state) do
     state = run(state, %{"action" => "add", "title" => title})
-    if state.counts and state.note == nil, do: %{state | added: state.added + 1}, else: state
+    if state.note, do: state, else: {:reset, state}
   end
 
   def submit(%{"move" => move}, state) when is_binary(move) do
@@ -95,9 +92,9 @@ defmodule Board.Home do
       <aside class="text-sm">
         <section aria-labelledby="news">
           <h2 id="news" class="mb-2 font-semibold">Last changes</h2>
-          <ol role="log" aria-labelledby="news" class="space-y-2 text-stone-600 dark:text-stone-400">
-            {{for news <- Tickets.news(), do: news(news)}}
-          </ol>
+          <div role="log" aria-labelledby="news">
+            <ol class="space-y-2 text-stone-600 dark:text-stone-400">{{for news <- Tickets.news(), do: news(news)}}</ol>
+          </div>
         </section>
       </aside>
     </main>
@@ -113,7 +110,7 @@ defmodule Board.Home do
       <h2 id="{{id}}-name" class="mb-3 flex items-center gap-2 px-1 text-sm font-semibold">
         {{name}} <span class="rounded-full bg-stone-300/70 px-2 text-xs tabular-nums dark:bg-stone-800">{{count}}</span>
       </h2>
-      <%= if id == "todo" do %>{{add_form(state.added)}}<% end %>
+      <%= if id == "todo" do %>{{add_form()}}<% end %>
       <ol class="space-y-2">{{for ticket <- tickets, do: card(ticket)}}</ol>
       <%= if count > limit do %>
         <a href="/?{{URLSearchParams.to_string(URLSearchParams.new(%{q: state.query, all: id}))}}" class="mt-3 block rounded-md p-1 text-center text-sm underline">Show more</a>
@@ -122,10 +119,9 @@ defmodule Board.Home do
     """
   end
 
-  # A new `id` after each ticket makes a new form, thus the input is empty.
-  defp add_form(added) do
+  defp add_form do
     ~HTML"""
-    <form id="add-{{added}}" method="post" class="mb-3 flex gap-2 text-sm">
+    <form method="post" class="mb-3 flex gap-2 text-sm">
       <input id="title" name="title" aria-label="Title of a new ticket" placeholder="New ticket" required maxlength="120" class="{{Layout.input()}} min-w-0 grow">
       <button class="{{Layout.main_button()}}">Add</button>
     </form>
@@ -138,7 +134,7 @@ defmodule Board.Home do
     <li id="ticket-{{ticket.id}}" draggable="true" class="flex items-start gap-2 rounded-lg bg-white p-3 shadow-xs ring-1 ring-stone-900/10 dark:bg-stone-800 dark:ring-white/10">
       <div class="min-w-0 grow">
         <a href="/tickets/{{ticket.id}}" draggable="false" class="font-medium wrap-anywhere hover:underline">{{ticket.title}}</a>
-        <p class="mt-1 text-xs text-stone-500 dark:text-stone-400">{{ticket.by}}, {{comments(length(ticket.comments))}}</p>
+        <p class="mt-1 text-xs text-stone-600 dark:text-stone-400">{{ticket.by}}, {{comments(length(ticket.comments))}}</p>
       </div>
       <button popovertarget="move-{{ticket.id}}" aria-label="Move {{ticket.title}}" class="rounded-md px-2 hover:bg-stone-100 focus-visible:outline-2 focus-visible:outline-teal-600 dark:hover:bg-stone-700">⋯</button>
       <div id="move-{{ticket.id}}" popover class="inset-auto m-0 rounded-lg bg-white p-1 text-sm text-stone-900 shadow-lg ring-1 ring-stone-900/10 [position-area:bottom_span-left] dark:bg-stone-800 dark:text-stone-100 dark:ring-white/10">

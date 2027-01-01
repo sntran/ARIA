@@ -15,13 +15,20 @@ defmodule ARIA.Template.HEEx do
   @comprehension Phoenix.LiveView.Comprehension
   @component Phoenix.LiveView.Component
 
-  def parts(%{__struct__: @rendered, dynamic: values} = template),
-    do: template |> plan() |> elem(0) |> parts(values.(false))
+  @doc "The template of `~HTML` with the same values."
+  def template(%{__struct__: @rendered, dynamic: values} = heex) do
+    key = put_plan(heex)
+    values = Enum.map(values.(false), &value/1)
+    {:safe, [{:template, fn kind, values -> make(kind, key, values) end, values}]}
+  end
 
-  # An item of a loop has no elements. An item that is only a component does not need two
-  # places.
-  defp item_parts([{:place, _name}], [%{__struct__: @rendered, dynamic: values} = component]),
-    do: component |> plan() |> elem(1) |> item_parts(values.(false))
+  defp make(:parts, key, values), do: parts(elem(:persistent_term.get(key), 0), values)
+  defp make(:item, key, values), do: item_parts(elem(:persistent_term.get(key), 1), values)
+  defp make(:id, _key, _values), do: nil
+
+  # An item that is only a component does not need two places.
+  defp item_parts([{:place, _name}], [{:safe, [{:template, make, values}]}]),
+    do: make.(:item, values)
 
   defp item_parts(plan, values), do: parts(plan, values)
 
@@ -33,8 +40,8 @@ defmodule ARIA.Template.HEEx do
 
   defp fill(plan, values), do: Enum.map_reduce(plan, values, &fill_part/2)
 
-  defp fill_part({:place, name}, [value | values]), do: {Engine.place(name, value(value)), values}
-  defp fill_part(:value, [value | values]), do: {Engine.flat(value(value)), values}
+  defp fill_part({:place, name}, [value | values]), do: {Engine.place(name, value), values}
+  defp fill_part(:value, [value | values]), do: {Engine.flat(value), values}
 
   defp fill_part({:element, name, plan}, values) do
     {parts, values} = fill(plan, values)
@@ -44,21 +51,27 @@ defmodule ARIA.Template.HEEx do
 
   defp fill_part(text, values), do: {text, values}
 
-  defp value(%{__struct__: @rendered} = template), do: template
+  defp value(%{__struct__: @rendered} = heex), do: template(heex)
 
   # The items of `:for`. The name of an item is its `:key`, or the `id` of its first element.
-  defp value(%{__struct__: @comprehension, entries: items, has_key?: key?} = template) do
-    {_elements, plan} = plan(template)
+  defp value(%{__struct__: @comprehension, entries: items, has_key?: key?} = heex) do
+    plan = put_plan(heex)
 
-    for {key, _variables, values} <- items do
-      parts = item_parts(plan, values.(%{}, false))
-      {:safe, [{:id, if(key?, do: key(key), else: id(parts))} | parts]}
+    make = fn
+      :id, [key | _values] when key? -> key(key)
+      :id, [_number | values] -> id(make(:item, plan, values))
+      kind, [_key | values] -> make(kind, plan, values)
     end
+
+    for {key, _variables, values} <- items,
+        do: {:safe, [{:template, make, [key | Enum.map(values.(%{}, false), &value/1)]}]}
   end
 
   defp value(%{__struct__: @component, component: module}) do
     raise ArgumentError, "the component #{inspect(module)} needs the process of a LiveView"
   end
+
+  defp value([{:template, _make, _values}] = template), do: {:safe, template}
 
   # A text of `Phoenix.HTML`. A template of `~HTML` in it keeps its places.
   defp value(html) do
@@ -79,7 +92,8 @@ defmodule ARIA.Template.HEEx do
   defp parts?(part), do: is_tuple(part)
 
   # Two templates can be in one value: the places get new names.
-  defp rename([{:elements, parts} | _flat], places), do: rename(parts.(), places)
+  defp rename([{:template, make, values} | tail], places),
+    do: rename([make.(:parts, values) | tail], places)
 
   defp rename([head | tail], places) do
     {head, places} = rename(head, places)
@@ -95,15 +109,12 @@ defmodule ARIA.Template.HEEx do
 
   # The texts of a template do not change: its fingerprint is their name. A persistent term
   # keeps the two plans of a template, with the elements and with none. The number of the
-  # templates is the limit for its size.
-  defp plan(%{static: texts, fingerprint: fingerprint}) do
+  # templates is the limit for its size. The result is the key of the plans: with only this
+  # key, it is fast to compare two templates.
+  defp put_plan(%{static: texts, fingerprint: fingerprint}) do
     key = {__MODULE__, fingerprint}
-
-    with nil <- :persistent_term.get(key, nil) do
-      plan = make_plan(texts)
-      :persistent_term.put(key, plan)
-      plan
-    end
+    if !:persistent_term.get(key, nil), do: :persistent_term.put(key, make_plan(texts))
+    key
   end
 
   # The texts, and the kind of each value between them.

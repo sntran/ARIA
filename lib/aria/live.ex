@@ -164,7 +164,8 @@ defmodule ARIA.Live do
 
   @path Path.join([__DIR__, "..", "..", "priv", "static", "live.js"])
   @external_resource @path
-  @script File.read!(@path)
+  # The browser gets the script with no comments.
+  @script Regex.replace(~r/^ *\/\/.*\n/m, File.read!(@path), "")
   @script_url "?aria-script=" <> Base.encode16(:crypto.hash(:sha256, @script), case: :lower)
 
   @typedoc "The state of a page: any term."
@@ -208,8 +209,21 @@ defmodule ARIA.Live do
   The new state after a form or a command. A command
   `<button command="--more" value="3">` gives `%{"more" => "3"}`. A user can send each
   value, also one that no button of the page has.
+
+  The form keeps the text of the user. With `{:reset, state}`, the browser resets the form:
+  each field gets the value of its HTML again, as after `<button type="reset">`. Use it
+  after a form for a new item, and not after an error:
+
+      def submit(%{"comment" => text}, state) do
+        case Comments.add(text) do
+          :ok -> {:reset, %{state | error: nil}}
+          {:error, error} -> %{state | error: error}
+        end
+      end
+
+  The text that the user types while the form is on its way stays.
   """
-  @callback submit(fields(), state()) :: state()
+  @callback submit(fields(), state()) :: state() | {:reset, state()}
 
   @doc """
   The names of the channels of a page. Each message of a `Web.BroadcastChannel` with one
@@ -301,7 +315,7 @@ defmodule ARIA.Live do
       header(request, "accept") == "text/event-stream" ->
         {url, id} = id(context.url)
         last = header(request, "last-event-id")
-        Page.open(module, %{context | url: url}, id, last) || status(204)
+        Page.open(module, %{context | url: url}, id, last, zstd?(request)) || status(204)
 
       page != nil ->
         status(Page.show(page, module, context))
@@ -417,14 +431,21 @@ defmodule ARIA.Live do
   end
 
   @doc false
-  # The parts of the document, and the parts of the page.
-  def document(module, state) do
-    page = {:safe, [{:page, []}]}
-    {Engine.parts(module.document(state, page)), Engine.parts(module.render(state))}
-  end
+  # The parts of the document. `old` is the parts from before a change.
+  def document(module, state, old \\ nil),
+    do: state |> module.document({:safe, [{:page, []}]}) |> Engine.parts(old)
+
+  @doc false
+  def page(module, state, old \\ nil), do: state |> module.render() |> Engine.parts(old)
 
   defp status(status),
     do: Response.new(nil, status: status, headers: %{"cache-control" => "no-store"})
+
+  # A browser can refuse an encoding with the quality 0.
+  defp zstd?(request) do
+    encodings = request |> header("accept-encoding") |> to_string() |> String.replace(" ", "")
+    encodings =~ ~r/(^|,)zstd(?!;q=0(\.0*)?(,|$))/
+  end
 
   defp header(request, name), do: Headers.get(request.headers, name)
 end

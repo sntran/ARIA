@@ -15,8 +15,18 @@ The first version:
 - A change keeps the focus: it goes to the new element with the same `id`, or to its nearest
   parent with an `id`.
 - One process for a page: `init/1` runs one time for a page that the user opens.
+- `{:reset, state}` from `submit/2` resets the form in the browser: a form for a new item is
+  empty after its work.
 - The browser connects again by itself after a lost connection. The process waits 15 seconds
   for it, thus the state and the typed text stay.
 - The process of a page stops at once when the user closes the page.
-- A page that did no work for 5 seconds uses less memory.
+- A page that did no work for 5 seconds uses less memory. The parts of a long list are
+  compressed while the page waits.
+- In a list, a change makes only the text of the items with different values. A click in a
+  list of 1,000 rows needs 1 ms of the processor.
+- The stream of events is compressed with Zstandard for a browser that can read it. A sort of
+  1,000 rows sends 18 KB, and not 425 KB.
+- The guide "Accessibility", and the two examples pass the checks of axe.
+- `examples/benchmark`: the same pages with `ARIA.Live` and with Phoenix LiveView, and a task
+  that measures the two.
 - A page can use the templates `~H` of Phoenix LiveView, with no dependency on it.

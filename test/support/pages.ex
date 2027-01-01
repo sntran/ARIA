@@ -134,6 +134,31 @@ defmodule ARIA.Test.Text do
   def document(nil, page), do: ~HTML|<!doctype html><title>Text</title>{{page}}|
 end
 
+defmodule ARIA.Test.Rows do
+  @moduledoc false
+  # A page with a long list. A form changes one row, or all of them.
+  use ARIA.Live
+
+  @impl ARIA.Live
+  def init(_context), do: %{all: 0, one: 0}
+
+  @impl ARIA.Live
+  def submit(%{"all" => _}, state), do: %{state | all: state.all + 1}
+  def submit(%{"one" => _}, state), do: %{state | one: state.one + 1}
+
+  @impl ARIA.Live
+  def render(state) do
+    ~HTML|<ol>{{for id <- 1..300, do: row(id, state)}}</ol>|
+  end
+
+  defp row(id, state) do
+    ~HTML|<li id="row-{{id}}">{{"Row #{id}"}}, {{if id == 7, do: state.one, else: state.all}}</li>|
+  end
+
+  @impl ARIA.Live
+  def document(_state, page), do: ~HTML|<!doctype html><title>Rows</title>{{page}}|
+end
+
 defmodule ARIA.Test.Visit do
   @moduledoc false
   # A page that tells the test each call of `init/1` and `render/1`, and the process that
@@ -153,6 +178,8 @@ defmodule ARIA.Test.Visit do
 
   @impl ARIA.Live
   def submit(%{"same" => _}, state), do: state
+  def submit(%{"reset" => "same"}, state), do: {:reset, state}
+  def submit(%{"reset" => _}, state), do: {:reset, %{state | count: state.count + 1}}
   def submit(_fields, state), do: %{state | count: state.count + 1}
 
   @impl ARIA.Live

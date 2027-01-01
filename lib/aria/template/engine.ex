@@ -2,19 +2,27 @@ defmodule ARIA.Template.Engine do
   @moduledoc false
   # Makes the code of a template, and the parts of its result.
   #
+  # A template is `{:template, make, values}`: the values of its expressions, and a function
+  # that makes the parts from them. Two templates with the same values have the same parts.
+  #
+  #   * `make.(:parts, values)` gives all the parts.
+  #   * `make.(:item, values)` gives the parts with no elements, for an item of a loop. An item
+  #     is small, and there can be many.
+  #   * `make.(:id, values)` gives the `id` of the first element, or `nil`.
+  #
   # The parts of a template are texts and these values:
   #
   #   * `{:place, name, parts}` - a part that can change alone. Its name is different from
   #     the other names in the same template.
-  #   * `{:list, name, places}` - the items of a loop.
+  #   * `{:list, name, items}` - the items of a loop. An item is
+  #     `{:item, name, id, template, hash}`: it has no parts, because a page can have many
+  #     items, and most of them do not change. `item/1` gives its place.
+  #   * `{:items, name, templates}` - a list before its items have names.
   #   * `{:element, name, parts}` - a place for an element with a value in its tag. Its name
   #     is not in the names of the places in it: in a template, each place has its number.
   #   * `{:initial, value}` - a part that does not change the page.
   #   * `{:page, []}` - the place of the page in its document.
   #   * `{:id, parts}` - the `id` of the first element. It has no HTML.
-  #   * `{:elements, function}` - the first part of a template that has elements. The parts
-  #     after it have no elements: they are for an item of a loop, which is small, and there
-  #     can be many. The function gives the parts with the elements.
 
   @behaviour EEx.Engine
 
@@ -23,71 +31,156 @@ defmodule ARIA.Template.Engine do
   alias ARIA.Template.HEEx
   alias ARIA.Template.Values
 
-  def parts({:safe, [{:elements, parts} | _flat]}), do: parts.()
-  def parts({:safe, parts}), do: parts
-  def parts(%{__struct__: Phoenix.LiveView.Rendered} = heex), do: HEEx.parts(heex)
-  def parts(list) when is_list(list), do: Enum.map(list, &parts/1)
-  def parts(number) when is_integer(number), do: Integer.to_string(number)
+  @heex Phoenix.LiveView.Rendered
 
-  def parts(value) do
+  @doc """
+  The parts of a template. `old` is the parts from before a change: an item with the same
+  values is then the same term, and needs no work.
+  """
+  def parts(template, old \\ nil), do: template |> read() |> put_items(old)
+
+  defp read({:safe, [{:template, make, values}]}), do: make.(:parts, values)
+  defp read({:safe, parts}), do: parts
+  defp read(%{__struct__: @heex} = heex), do: heex |> HEEx.template() |> read()
+  defp read(list) when is_list(list), do: Enum.map(list, &read/1)
+  defp read(number) when is_integer(number), do: Integer.to_string(number)
+
+  defp read(value) do
     String.replace(to_string(value), ["&", "<", ">", "\"", "'"], fn <<char>> -> "&##{char};" end)
   end
 
   # A value in text.
   def place(name, list) when is_list(list) do
-    if list == [] or Enum.any?(list, &(is_list(&1) or match?({:safe, _parts}, &1))),
-      do: {:list, name, items(list)},
-      else: {:place, name, parts(list)}
+    if list == [] or Enum.any?(list, &template?/1),
+      do: {:items, name, list},
+      else: {:place, name, read(list)}
   end
 
-  def place(name, value) do
-    case parts(value) do
-      [{:initial, _value} = part] -> part
-      [{:place, _name, parts}] -> {:place, name, parts}
-      parts -> {:place, name, parts}
-    end
-  end
+  def place(name, value), do: one_place(name, read(value))
+
+  defp one_place(_name, [{:initial, _value} = part]), do: part
+  defp one_place(name, [{:place, _name, parts}]), do: {:place, name, parts}
+  defp one_place(name, parts), do: {:place, name, parts}
+
+  defp template?({:safe, _parts}), do: true
+  defp template?(%{__struct__: @heex}), do: true
+  defp template?(value), do: is_list(value)
+
+  # Gives the names to the items of each list. The same template has its lists at the same
+  # positions as before.
+  defp put_items([part | parts], [old | olds]),
+    do: [put_items(part, old) | put_items(parts, olds)]
+
+  defp put_items([part | parts], old), do: [put_items(part, old) | put_items(parts, old)]
+
+  defp put_items({:items, name, templates}, {:list, _name, old}),
+    do: {:list, name, items(templates, old)}
+
+  defp put_items({:items, name, templates}, _old), do: {:list, name, items(templates, [])}
+
+  defp put_items({kind, name, parts}, {kind, _name, old}) when kind in [:place, :element],
+    do: {kind, name, put_items(parts, old)}
+
+  defp put_items({kind, name, parts}, _old) when kind in [:place, :element],
+    do: {kind, name, put_items(parts, nil)}
+
+  defp put_items(part, _old), do: part
 
   # The name of an item is the `id` of its first element. When an item has none, or two
   # items have the same one, the name of each item is its number.
-  defp items(list) do
-    items =
-      for item <- list do
-        case place("1", flat_item(item)) do
-          {:place, _name, parts} -> parts
-          part -> [part]
-        end
-      end
+  defp items(templates, old) do
+    {items, same_ids?} = items(templates, old, [], true)
+    if same_ids?, do: items, else: put_names(items)
+  end
 
-    ids = Enum.map(items, &id/1)
+  # Each item, and if the list has the same ids as before.
+  defp items([], old, items, same_ids?), do: {Enum.reverse(items), same_ids? and old == []}
 
-    ids =
+  defp items([%{__struct__: @heex} = heex | templates], old, items, same_ids?),
+    do: items([HEEx.template(heex) | templates], old, items, same_ids?)
+
+  defp items([template | templates], [{:item, _, _, template, _} = item | old], items, same_ids?),
+    do: items(templates, old, [item | items], same_ids?)
+
+  # The list does not have the item before this one now.
+  defp items(
+         [template | _] = templates,
+         [_removed, {:item, _, _, template, _} = item | old],
+         items,
+         _
+       ),
+       do: items(templates, [item | old], items, false)
+
+  defp items([template | templates], old, items, same_ids?) do
+    id = id(template)
+    item = {:item, id, id, template, :erlang.phash2(template, 4_294_967_296)}
+
+    case old do
+      [{:item, name, ^id, _template, _hash} | old] ->
+        items(templates, old, [put_elem(item, 1, name) | items], same_ids?)
+
+      _new ->
+        items(templates, old, [item | items], false)
+    end
+  end
+
+  defp put_names(items) do
+    ids = for {:item, _name, id, _template, _hash} <- items, do: id
+
+    names =
       if nil in ids or MapSet.size(MapSet.new(ids)) < length(ids),
         do: Enum.map(1..length(ids)//1, &Integer.to_string/1),
         else: ids
 
-    Enum.zip_with(ids, items, &{:place, &1, &2})
+    Enum.zip_with(names, items, &put_elem(&2, 1, &1))
   end
 
-  defp flat_item({:safe, [{:elements, _parts} | flat]}), do: {:safe, flat}
-  defp flat_item(item), do: item
+  @doc "The place of an item."
+  def item({:item, name, _id, template, _hash}),
+    do: {:place, name, template |> item_parts() |> put_items(nil)}
+
+  defp item_parts(template) do
+    parts =
+      case template do
+        {:safe, [{:template, make, values}]} -> make.(:item, values)
+        list when is_list(list) -> [place("1", list)]
+        value -> read(value)
+      end
+
+    case parts do
+      [{:place, _name, parts}] -> parts
+      parts -> parts
+    end
+  end
+
+  defp id({:safe, [{:template, make, values}]} = template),
+    do: id_text(make.(:id, values)) || parts_id(item_parts(template))
+
+  defp id(template), do: parts_id(item_parts(template))
+
+  defp parts_id([{:id, parts} | _parts]), do: id_text(parts)
+  defp parts_id([{:place, _name, parts} | _parts]), do: parts_id(parts)
+
+  defp parts_id([text | parts]) when is_binary(text),
+    do: if(String.trim(text) == "", do: parts_id(parts))
+
+  defp parts_id(_parts), do: nil
 
   # Only letters, digits, `-`, and `_` stay: a name is in a marker, and a dot is between two
   # names.
-  defp id([{:id, parts} | _parts]) do
+  defp id_text(nil), do: nil
+
+  defp id_text(parts) do
     case IO.iodata_to_binary(to_iodata(parts)) do
       "" -> nil
       id -> URI.encode(id, &(&1 in ?a..?z or &1 in ?A..?Z or &1 in ?0..?9 or &1 in ~c"-_"))
     end
   end
 
-  defp id([{:place, _name, parts} | _parts]), do: id(parts)
-  defp id([text | parts]) when is_binary(text), do: if(String.trim(text) == "", do: id(parts))
-  defp id(_parts), do: nil
-
   # A value with no places in it.
-  def flat(value), do: value |> parts() |> join()
+  def flat(value), do: value |> read() |> join()
 
+  defp join({:items, _name, templates}), do: Enum.map(templates, &flat/1)
   defp join({_kind, _name, parts}), do: join(parts)
   defp join(parts) when is_list(parts), do: Enum.map(parts, &join/1)
   defp join(part), do: part
@@ -122,14 +215,14 @@ defmodule ARIA.Template.Engine do
   def attribute_value([_name, _quote, value, _end]), do: value
   def attribute_value(_attribute), do: ""
 
-  # The state of the engine has the code and the parts, each from the last to the first, and
-  # the number of the places.
+  # The state of the engine has the code of the user, the values, and the parts, each from the
+  # last to the first, and the number of the places.
   @impl EEx.Engine
   def init(options),
-    do: %{code: [], parts: [], places: 0, where: {:text, 0}, file: options[:file]}
+    do: %{code: [], values: [], parts: [], places: 0, where: {:text, 0}, file: options[:file]}
 
   @impl EEx.Engine
-  def handle_begin(state), do: %{state | code: [], parts: [], places: 0}
+  def handle_begin(state), do: %{state | code: [], values: [], parts: [], places: 0}
 
   @impl EEx.Engine
   def handle_text(state, meta, text) do
@@ -155,22 +248,27 @@ defmodule ARIA.Template.Engine do
     add({:place, Integer.to_string(places), expr}, %{state | places: places})
   end
 
-  defp add(value, %{code: code} = state) do
-    variable = Macro.var(:"part#{length(code) + 1}", __MODULE__)
+  defp add(value, state) do
+    number = length(state.values) + 1
+    variable = Macro.var(:"part#{number}", __MODULE__)
+    given = Macro.var(:"value#{number}", __MODULE__)
 
-    {part, value, state} =
+    {part, make, expr, state} =
       case value do
         {:place, name, expr} ->
-          {variable, call(:place, [name, expr]), state}
+          {variable, call(:place, [name, given]), expr, state}
 
         {:attribute, name, expr} ->
-          {{:attribute, name, variable}, call(:attribute, [name, expr]), Values.mark(state)}
+          {{:attribute, name, variable}, call(:attribute, [name, given]), expr,
+           Values.mark(state)}
 
         {kind, expr} ->
-          {{:value, variable}, call(kind, [expr]), Values.mark(state)}
+          {{:value, variable}, call(kind, [given]), expr, Values.mark(state)}
       end
 
-    Values.add(part, %{state | code: [quote(do: unquote(variable) = unquote(value)) | code]})
+    code = quote do: unquote(given) = unquote(expr)
+    value = {variable, given, make}
+    Values.add(part, %{state | code: [code | state.code], values: [value | state.values]})
   end
 
   defp call(name, arguments),
@@ -183,18 +281,51 @@ defmodule ARIA.Template.Engine do
   def handle_body(state) do
     parts = Values.parts(state)
     flat = Values.flat(parts)
+    values = Enum.reverse(state.values)
     id = first_id(flat)
 
-    elements =
-      if flat == parts,
-        do: [],
-        else: [elements: quote(do: fn -> unquote(id ++ Enum.map(parts, &part/1)) end)]
+    clauses =
+      if(flat == parts, do: [], else: [clause(:item, values, body(id, flat))]) ++
+        [clause(:id, values, id), clause(quote(do: _parts), values, body(id, parts))]
 
     quote do
       unquote_splicing(Enum.reverse(state.code))
-      {:safe, unquote(elements ++ id ++ Enum.map(flat, &part/1))}
+
+      {:safe,
+       [
+         {:template, unquote({:fn, [], clauses}),
+          unquote(for {_part, given, _make} <- values, do: given)}
+       ]}
     end
   end
+
+  defp body(nil, parts), do: Enum.map(parts, &part/1)
+  defp body(id, parts), do: [{:id, id} | body(nil, parts)]
+
+  # One clause of the function that makes the parts. It makes only the parts that it has.
+  defp clause(kind, values, body) do
+    {_body, used} = Macro.prewalk(body, MapSet.new(), &{&1, used(&1, &2)})
+    values = for {{part, _, _}, given, _make} = value <- values, do: {part in used, given, value}
+    given = for {used?, given, _value} <- values, do: if(used?, do: given, else: quote(do: _))
+
+    code =
+      for {true, _given, {part, _, make}} <- values, do: quote(do: unquote(part) = unquote(make))
+
+    {:->, [],
+     [
+       [kind, given],
+       quote(
+         do:
+           (
+             unquote_splicing(code)
+             unquote(body)
+           )
+       )
+     ]}
+  end
+
+  defp used({name, _meta, __MODULE__}, used), do: MapSet.put(used, name)
+  defp used(_code, used), do: used
 
   defp part({:attribute, _name, variable}), do: variable
   defp part({:value, variable}), do: variable
@@ -224,7 +355,7 @@ defmodule ARIA.Template.Engine do
         {_variable, index} -> "\0#{index}\0"
       end)
 
-    if id = find_id(text), do: [{:id, id |> String.split("\0") |> id_parts(parts)}], else: []
+    if id = find_id(text), do: id |> String.split("\0") |> id_parts(parts)
   end
 
   @doc "The attribute `id` of the first element of an HTML text, or `nil`."

@@ -30,9 +30,14 @@ defmodule ARIA.Live.Page do
   # The time that a process with no stream waits for its browser.
   @wait 15_000
 
-  # After this time with no event, the process gives the memory of its last work back. For a
-  # page with a list of 200 rows, 114 KB of 364 KB stay.
+  # After this time with no event, the process gives the memory of its last work back.
   @idle 5_000
+
+  # Parts with more bytes than this are compressed while the page waits.
+  @large 10_000
+
+  # An event with fewer bytes than this does not become smaller.
+  @small 1_000
 
   # A program that is not a browser never connects. When this number of pages wait for their
   # first stream, a request for HTML leaves no process: the connection then makes a new one.
@@ -55,12 +60,14 @@ defmodule ARIA.Live.Page do
   page, and the version that the browser shows. `last` is the same of a browser that
   connects again by itself. The result is `nil` when that process went away: the browser
   knows only its first URL, thus its script must open a new stream.
+
+  `zstd` is `true` for a browser that can read a compressed stream.
   """
-  def open(module, context, id, last) do
+  def open(module, context, id, last, zstd) do
     case connect(last || id) do
       nil when last != nil -> nil
-      nil -> module |> start(context, {:open, self(), version(id)}) |> stream()
-      opened -> stream(opened)
+      nil -> module |> start(context, {:open, self(), version(id)}) |> stream(zstd)
+      opened -> stream(opened, zstd)
     end
   end
 
@@ -76,31 +83,59 @@ defmodule ARIA.Live.Page do
 
   # The stream asks for a text, and waits for it. Thus each end of the process, also with no
   # time for a last step, ends the stream.
-  defp stream({page, stream}) do
+  defp stream({page, stream}, zstd) do
     source = %{
       pull: fn controller ->
         case pull(page, stream) do
           :end -> ReadableStreamDefaultController.close(controller)
-          text -> ReadableStreamDefaultController.enqueue(controller, text)
+          event -> ReadableStreamDefaultController.enqueue(controller, encode(event, zstd))
         end
       end,
       cancel: fn _reason -> GenServer.cast(page, {:end, stream}) end
     }
 
-    Response.new(ReadableStream.new(source, high_water_mark: 0),
-      headers: %{"content-type" => "text/event-stream", "cache-control" => "no-store"}
-    )
+    headers = %{"content-type" => "text/event-stream", "cache-control" => "no-store"}
+    headers = if zstd, do: Map.put(headers, "content-encoding", "zstd"), else: headers
+    Response.new(ReadableStream.new(source, high_water_mark: 0), headers: headers)
   end
 
+  # The browser shows an event when it has its last byte, thus each event has its own frames
+  # of Zstandard (RFC 8878). The name of the process is never in one frame with the text of a
+  # user: the size of this frame would tell if the text has a part of the name.
+  defp encode({first, html, last}, false), do: IO.iodata_to_binary([first, html, last])
+
+  defp encode({first, html, last}, true) do
+    if IO.iodata_length(html) < @small,
+      do: IO.iodata_to_binary(frame([first, html, last])),
+      else: IO.iodata_to_binary([frame(first), :zstd.compress(html), frame(last)])
+  end
+
+  # A frame with one block, and no compression.
+  defp frame(text) do
+    size = IO.iodata_length(text)
+    [<<0xFD2FB528::little-32, 0xA0, size::little-32, size * 8 + 1::little-24>>, text]
+  end
+
+  # Most pages have nothing to do for most of the time. After a short time the connection
+  # hibernates: it then keeps only its stack in the memory.
   defp pull(page, stream) do
-    GenServer.call(page, {:pull, stream}, :infinity)
-  catch
-    :exit, _reason -> :end
+    request = :gen_server.send_request(page, {:pull, stream})
+
+    answer =
+      with :timeout <- :gen_server.wait_response(request, @idle) do
+        :erlang.hibernate()
+        :gen_server.receive_response(request, :infinity)
+      end
+
+    case answer do
+      {:reply, event} -> event
+      {:error, _reason} -> :end
+    end
   end
 
   @doc """
-  Gives the fields of a form to the page with this name. The result is a status: 204, or
-  410 for a page with no process.
+  Gives the fields of a form to the page with this name. The result is a status: 204, 205
+  when the browser must reset the form, or 410 for a page with no process.
   """
   def submit(name, fields), do: call(name, {:submit, fields})
 
@@ -168,10 +203,10 @@ defmodule ARIA.Live.Page do
        # The URL of the state.
        path: path(context.url),
        # The document and the page of the browser, with their version. After a new connection,
-       # the two can be only versions.
+       # the two can be only versions. A new process has no version: each one is different.
        document: "",
        base: "",
-       version: "",
+       version: nil,
        channels: %{},
        # The stream: the monitor of its request, and the call that waits for a text.
        stream: nil,
@@ -193,7 +228,8 @@ defmodule ARIA.Live.Page do
   defp first({:html, nil, keep}, _context, page), do: first_html(page, keep)
 
   defp first({:html, fields, keep}, context, page) do
-    page = %{page | state: page.module.submit(fields, page.state)}
+    {_status, state} = submit(page.module, fields, page.state)
+    page = %{page | state: state}
 
     # The URL gives this state again: after a redirect, a reload does not send the form.
     if page.state == page.module.init(context),
@@ -213,7 +249,8 @@ defmodule ARIA.Live.Page do
   end
 
   defp make_html(page) do
-    {document, base} = Live.document(page.module, page.state)
+    document = Live.document(page.module, page.state)
+    base = Live.page(page.module, page.state)
     page = %{page | document: document, base: base, version: Changes.version(base, document)}
     {Live.html(document, base, id(page)), page}
   end
@@ -231,15 +268,15 @@ defmodule ARIA.Live.Page do
   def handle_call({:pull, _old}, _from, page), do: {:reply, :end, page}
 
   def handle_call({:submit, fields}, _from, page) do
-    page = join(%{page | state: page.module.submit(fields, page.state), changed: true})
-    {:reply, 204, send_change(page)}
+    {status, state} = submit(page.module, fields, page.state)
+    page = join(%{page | state: state, changed: true})
+    {:reply, status, send_change(page)}
   end
 
   def handle_call({:show, module, context}, _from, page) do
     state = module.init(context)
-    {document, _page} = Live.document(module, state)
 
-    if Changes.same_document?(page.document, document) do
+    if Changes.same_document?(page.document, Live.document(module, state)) do
       path = path(context.url)
       page = %{page | module: module, state: state, path: path, url: path, changed: true}
       {:reply, 204, page |> join() |> send_change()}
@@ -278,8 +315,8 @@ defmodule ARIA.Live.Page do
     do: {:stop, :normal, page}
 
   def handle_info({:timeout, timer, _page}, %{timer: timer} = page) do
-    page = if page.pull, do: reply(page, ": ping\n\n"), else: page
-    {:noreply, start_timer(page, @ping)}
+    page = if page.pull, do: reply(page, {": ping\n\n", "", ""}), else: page
+    {:noreply, page |> pack() |> start_timer(@ping)}
   end
 
   # A timer before the current one, or a message to a callback that does not wait for it now.
@@ -323,6 +360,14 @@ defmodule ARIA.Live.Page do
 
   defp start_timer(page, time), do: %{page | timer: :erlang.start_timer(time, self(), :page)}
 
+  # The status 205 is "Reset Content". With no script, the new page has an empty form.
+  defp submit(module, fields, state) do
+    case module.submit(fields, state) do
+      {:reset, state} -> {205, state}
+      state -> {204, state}
+    end
+  end
+
   defp message(module, data, state) do
     if function_exported?(module, :message, 2), do: module.message(data, state), else: state
   end
@@ -350,19 +395,17 @@ defmodule ARIA.Live.Page do
 
   defp send_change(page) do
     shown = id(page)
-    {current, change, page} = change(page)
-
+    {current, html, page} = change(page)
+    first = if page.opened, do: [], else: first_event(shown, current)
     # The change comes before the URL: the browser then shows the page of the URL.
-    events = [
-      if(page.opened, do: [], else: first_event(shown, current)),
-      change,
-      if(page.url, do: ["event: url\ndata: ", page.url, "\n\n"], else: [])
-    ]
+    url = if page.url, do: ["event: url\ndata: ", page.url, "\n\n"], else: []
 
-    case IO.iodata_to_binary(events) do
-      "" -> page
-      text -> reply(%{page | opened: true, url: nil}, text)
-    end
+    event =
+      if html == "",
+        do: {IO.iodata_to_binary([first, url]), "", ""},
+        else: {[first, "id: ", id(page), "\n"], data(html), ["\n", url]}
+
+    if event == {"", "", ""}, do: page, else: reply(%{page | opened: true, url: nil}, event)
   end
 
   # The browsers of a server that starts again do not all come back at the same time.
@@ -370,10 +413,12 @@ defmodule ARIA.Live.Page do
     do: ["retry: #{Enum.random(500..1_500)}\nid: ", id, "\nevent: page\ndata: ", version, "\n\n"]
 
   # The version of the page now, and the event that changes the page of the browser.
-  defp change(%{changed: false} = page), do: {page.version, [], page}
+  defp change(%{changed: false} = page), do: {page.version, "", page}
 
   defp change(page) do
-    {document, new} = Live.document(page.module, page.state)
+    page = unpack(page)
+    document = Live.document(page.module, page.state, page.document)
+    new = Live.page(page.module, page.state, page.base)
     {document_html, shown} = Changes.document_changes(page.document, document)
 
     html =
@@ -385,21 +430,40 @@ defmodule ARIA.Live.Page do
 
     case IO.iodata_to_binary([document_html, html]) do
       "" ->
-        {Changes.version(new, document), [], page}
+        {Changes.version(new, document), "", page}
 
       html ->
         page = %{page | version: Changes.version(new, shown)}
-        {Changes.version(new, document), ["id: ", id(page), "\n", data(html), "\n"], page}
+        {Changes.version(new, document), html, page}
     end
   end
+
+  # The parts of a long list are large. While the page waits, they are compressed: 30 KB for
+  # 1,000 rows, and not 380 KB.
+  defp pack(%{base: [_ | _] = parts} = page) do
+    if :erlang.external_size(parts) > @large,
+      do: %{page | base: {:packed, parts |> :erlang.term_to_binary() |> zstd(:compress)}},
+      else: page
+  end
+
+  defp pack(page), do: page
+
+  defp unpack(%{base: {:packed, data}} = page),
+    do: %{page | base: data |> zstd(:decompress) |> :erlang.binary_to_term()}
+
+  defp unpack(page), do: page
+
+  defp zstd(data, function), do: IO.iodata_to_binary(apply(:zstd, function, [data]))
 
   defp id(page), do: "#{page.name}/#{page.version}"
 
   defp data(text),
-    do: for(line <- String.split(text, ["\r\n", "\n", "\r"]), do: ["data: ", line, "\n"])
+    do: IO.iodata_to_binary(for line <- lines(text), do: ["data: ", line, "\n"])
 
-  defp reply(page, text) do
-    GenServer.reply(page.pull, text)
+  defp lines(text), do: String.split(text, ["\r\n", "\n", "\r"])
+
+  defp reply(page, event) do
+    GenServer.reply(page.pull, event)
     %{page | pull: nil}
   end
 

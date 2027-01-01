@@ -2,13 +2,14 @@
 
 Accessible Rich Internet Applications for Elixir, with Web Standards. The library
 uses [Web](https://github.com/sntran/web), and works with each server that Plug
-supports. A page needs no build step. It loads one script of 4 KB (compressed), and adds
+supports. A page needs no build step. It loads one script of 3 KB (compressed), and adds
 the tag for it.
 
 | Part | What it does |
 | --- | --- |
 | `ARIA.Live` | A page that shows each change at once: a click of the user, and a change of a different user. |
 | `ARIA.Template` | The templates. The library finds the values that change. |
+| [Accessibility](guides/accessibility.md) | What HTML gives, what the library keeps, and how to check a page. |
 | [Components](guides/components.md) | Functions that give HTML, with a declarative shadow root for the look. |
 | [Templates of LiveView](guides/liveview-templates.md) | A page can use `~H` and function components. The library does not need LiveView. |
 
@@ -63,8 +64,12 @@ One click sends the form, and the server sends only the value that is different:
 <template for="1"><?start name="1">1<?end></template>
 ```
 
+A form keeps the text of the user. For a new comment or a new product, give
+`{:reset, state}` from `submit/2`: the browser then resets the form.
+
 A screen reader reads the new number, because `<output>` is a live region of WAI-ARIA.
-With no script, the browser sends the same form, and gets the page.
+With no script, the browser sends the same form, and gets the page. The guide
+[Accessibility](guides/accessibility.md) tells how to keep a page good for each person.
 
 ## The routes
 
@@ -121,6 +126,9 @@ came. The process waits 15 seconds for the browser: after a short failure of the
 the state, the typed text, and the clicks of that time stay. When the user closes the page,
 the process stops at once.
 
+An idle page needs little memory: its processes hibernate, and the parts of a long list are
+compressed. The events are compressed too, for a browser that can read Zstandard.
+
 ## The document
 
 The values of the document change as the values of the page, with no load: the title, the
@@ -158,6 +166,29 @@ the page again, and sends its changes:
 def channels(_state), do: ["products"]
 ```
 
+## Data from a different server
+
+`init/1` can read the data of a page with `Web.fetch/2`. It runs one time for a page, thus
+the other server gets one request:
+
+```elixir
+@impl ARIA.Live
+def init(%{params: %{"city" => city}}) do
+  response = Web.await(Web.fetch("https://weather.example/#{city}"))
+  Web.await(Web.Response.json(response))
+end
+```
+
+`Web` has the HTTP cache of the standards. With this setting, the pages of all users share
+a response for the time that its header `Cache-Control` gives:
+
+```elixir
+config :web, http_cache: :shared
+```
+
+For a response that your code makes, use `Web.Cache`. The HTML of a page is not for a cache:
+it has the name of the process of this page.
+
 ## Install
 
 There is no release yet. The library needs Elixir 1.19 and Erlang/OTP 28, or later:
@@ -180,6 +211,9 @@ Open <http://localhost:4000> in two windows, and click in one of them. The
 [The board](examples/board/README.md) is a larger application: a team board with drag, a
 live search, an import, an API, a second server that follows the first one, and the
 classes of Tailwind CSS. Its guide compares each part with LiveView.
+
+[The benchmark](examples/benchmark/README.md) has the same pages with `ARIA.Live` and with
+Phoenix LiveView, and measures the two.
 
 ## The standards
 

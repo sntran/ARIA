@@ -96,10 +96,12 @@ defmodule ARIA.Template do
 
   @doc "The HTML of a template as iodata, with no markers of its places."
   def to_iodata({:safe, parts}), do: to_iodata(parts)
+  def to_iodata({:template, make, values}), do: to_iodata(make.(:item, values))
+  def to_iodata({:items, _name, templates}), do: to_iodata(Enum.map(templates, &Engine.flat/1))
   def to_iodata({_kind, _name, parts}), do: to_iodata(parts)
   def to_iodata({:initial, value}), do: to_iodata(Engine.flat(value))
-  def to_iodata({kind, _parts}) when kind in [:id, :page, :elements], do: []
+  def to_iodata({kind, _parts}) when kind in [:id, :page], do: []
   def to_iodata(parts) when is_list(parts), do: Enum.map(parts, &to_iodata/1)
   def to_iodata(text) when is_binary(text), do: text
-  def to_iodata(template), do: template |> Engine.parts() |> to_iodata()
+  def to_iodata(template), do: template |> Engine.flat() |> to_iodata()
 end
