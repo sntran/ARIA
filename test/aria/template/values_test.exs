@@ -140,10 +140,10 @@ defmodule ARIA.Template.ValuesTest do
 
   test "a value has its line" do
     text =
-      ~S(<a b="{{__ENV__.line}}" c="N{{__ENV__.line}}" d={{"N" && __ENV__.line}}>) <>
-        "{{N__ENV__.line}}</a>N{{__ENV__.line}}"
+      ~S(<a b="{{__ENV__.line}}" c="~{{__ENV__.line}}" d={{"~" && __ENV__.line}}>) <>
+        "{{~__ENV__.line}}</a>~{{__ENV__.line}}"
 
-    text = String.replace(text, "N", "\n")
+    text = String.replace(text, "~", "\n")
     assert html(compile(text)) == ~s(<a b="3" c="\n4" d="5">6</a>\n7\n)
   end
 
