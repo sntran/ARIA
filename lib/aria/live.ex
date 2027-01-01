@@ -315,7 +315,7 @@ defmodule ARIA.Live do
       header(request, "accept") == "text/event-stream" ->
         {url, id} = id(context.url)
         last = header(request, "last-event-id")
-        Page.open(module, %{context | url: url}, id, last) || status(204)
+        Page.open(module, %{context | url: url}, id, last, zstd?(request)) || status(204)
 
       page != nil ->
         status(Page.show(page, module, context))
@@ -431,14 +431,21 @@ defmodule ARIA.Live do
   end
 
   @doc false
-  # The parts of the document, and the parts of the page.
-  def document(module, state) do
-    page = {:safe, [{:page, []}]}
-    {Engine.parts(module.document(state, page)), Engine.parts(module.render(state))}
-  end
+  # The parts of the document. `old` is the parts from before a change.
+  def document(module, state, old \\ nil),
+    do: state |> module.document({:safe, [{:page, []}]}) |> Engine.parts(old)
+
+  @doc false
+  def page(module, state, old \\ nil), do: state |> module.render() |> Engine.parts(old)
 
   defp status(status),
     do: Response.new(nil, status: status, headers: %{"cache-control" => "no-store"})
+
+  # A browser can refuse an encoding with the quality 0.
+  defp zstd?(request) do
+    encodings = request |> header("accept-encoding") |> to_string() |> String.replace(" ", "")
+    encodings =~ ~r/(^|,)zstd(?!;q=0(\.0*)?(,|$))/
+  end
 
   defp header(request, name), do: Headers.get(request.headers, name)
 end

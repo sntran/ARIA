@@ -3,10 +3,11 @@ defmodule ARIA.TemplateTest do
   use ExUnitProperties
 
   import ARIA.Template
-  import ARIA.Template.Engine, only: [parts: 1, place: 2]
+  import ARIA.Template.Engine, only: [parts: 1, parts: 2]
 
   alias ARIA.Live.Changes
   alias ARIA.Test.Patch
+  alias ARIA.Test.Told
 
   defp html(template), do: template |> to_iodata() |> IO.iodata_to_binary()
 
@@ -55,7 +56,11 @@ defmodule ARIA.TemplateTest do
           {~HTML|<svg>{{bold(1)}}</svg><b a="{{rows([1])}}">{{bold(2)}}</b>|,
            ~s([1:<svg><b>1</b></svg>][3:<b a="<i>1</i>">[2:<b>[2.1:2]</b>]</b>])},
           {~HTML|{{initial 1}}<%= if true do %>{{2}}<% end %><%= if false do %>{{3}}<% end %>|,
-           "1[2:2][3:]"}
+           "1[2:2][3:]"},
+          # A list of values is one place. With a template or a list in it, it has items.
+          {~HTML|{{["a", 1]}}{{["a", ["b", 1]]}}|, "[1:a1][2:[2.1:a][2.2:b1][2-last]]"},
+          {~HTML|a<p a="{{bold(rows([1, 2]))}}"></p>|,
+           ~s(a[1:<p a="<b><i>1</i><i>2</i></b>"></p>])}
         ],
         do: assert(places(template) == html)
   end
@@ -181,11 +186,11 @@ defmodule ARIA.TemplateTest do
           {~HTML||, "1"},
           {raw(~s(<li id="x">)), "1"}
         ] do
-      assert [{:list, "1", [{:place, ^name, _parts}]}] = tl(parts(~HTML|<ul>{{[item]}}|))
+      assert ["<ul>", {:list, "1", [{:item, ^name, _, _, _}]}] = parts(~HTML|<ul>{{[item]}}|)
     end
 
     [item, other] = for id <- ["x", "y"], do: ~HTML|<li id="{{id}}">|
-    names = fn list -> for {:place, name, _parts} <- elem(place("1", list), 2), do: name end
+    names = fn list -> for item <- elem(hd(parts(~HTML|{{list}}|)), 2), do: elem(item, 1) end
     assert names.([item, other]) == ["x", "y"]
     assert names.([item, other, item]) == ["1", "2", "3"]
     assert names.([item, "text"]) == ["1", "2"]
@@ -204,6 +209,73 @@ defmodule ARIA.TemplateTest do
       # Each name is in the page one time.
       names = for [_all, name] <- Regex.scan(~r/<\?\w+ name="(.*?)">/, new_html), do: name
       assert names == Enum.uniq(names)
+    end
+  end
+
+  property "a page that knows the page before it has the same HTML and the same changes" do
+    check all(old <- state(), new <- state()) do
+      old = page(old)
+      page = new |> template() |> parts(old)
+      new = page(new)
+      assert IO.iodata_to_binary(Changes.html(page)) == IO.iodata_to_binary(Changes.html(new))
+      assert version(page) == version(new)
+
+      assert IO.iodata_to_binary(Changes.changes(old, page)) ==
+               IO.iodata_to_binary(Changes.changes(old, new))
+    end
+  end
+
+  test "an item with the same values makes its text and its name one time" do
+    told = &%Told{text: &1}
+
+    item = fn text ->
+      ~HTML|<li id="{{told.(String.downcase(text))}}">{{told.(text)}}</li>|
+    end
+
+    list = fn texts -> ~HTML|<ul>{{Enum.map(texts, item)}}</ul>| end
+
+    page = parts(list.(["A", "B", "C"]))
+    assert texts() == ["a", "b", "c"]
+    assert IO.iodata_to_binary(Changes.html(page)) =~ ~r/A<.*B<.*C</
+    assert texts() == ["a", "A", "b", "B", "c", "C"]
+
+    changes = fn texts ->
+      new = parts(list.(texts), page)
+      names = texts()
+      {names, IO.iodata_to_binary(Changes.changes(page, new)), texts()}
+    end
+
+    # The same items, and no item in front.
+    assert changes.(["A", "B", "C"]) == {[], "", []}
+    assert changes.(["B", "C"]) == {[], ~s(<template for="1.a"></template>), []}
+
+    # A new item in front, and no item at the end. The second template has the next item.
+    assert {["x"], html, ["x", "X", "a", "A"]} = changes.(["X", "A", "B"])
+    assert html =~ ~r/^<template for="1.c"><\/template><template for="1.a">.*X.*A.*<\/template>$/s
+
+    # An item with a different value: its text from before, and the new one.
+    other = ~HTML|<li id="b">{{told.("D")}}</li>|
+    changed = ~HTML|<ul>{{[item.("A"), other, item.("C")]}}</ul>|
+    new = parts(changed, page)
+    assert texts() == []
+    assert IO.iodata_to_binary(Changes.changes(page, new)) =~ "D"
+    assert texts() == ["b", "B", "D"]
+  end
+
+  test "the names of the items do not depend on the page before" do
+    list = fn ids -> ~HTML|{{for id <- ids, do: ~HTML(<li id="{{id}}">)}}| end
+    names = fn page -> for item <- elem(hd(page), 2), do: elem(item, 1) end
+    page = parts(list.(["a", "a"]))
+    assert names.(page) == ["1", "2"]
+    assert names.(parts(list.(["a"]), page)) == ["a"]
+    assert names.(parts(list.(["a", "a", "b"]), page)) == ["1", "2", "3"]
+  end
+
+  defp texts do
+    receive do
+      {:text, text} -> [text | texts()]
+    after
+      0 -> []
     end
   end
 
@@ -284,19 +356,28 @@ defmodule ARIA.TemplateTest do
   # An initial value does not change.
   defp same_nonce(html), do: String.replace(html, ~r/ nonce=".*?"/, "")
 
-  # A document with the page in a component and in a condition.
+  # A document with the page in a component, in a condition, and in a list.
   defp document do
     text = member_of(["a", "b"])
     wide = frequency([{9, constant(true)}, {1, constant(false)}])
     lang = frequency([{9, constant("en")}, {1, constant("fr")}])
 
     map(
-      fixed_map(%{text: text, icon: text, wide: wide, lang: lang, rows: list_of(text)}),
+      fixed_map(%{
+        text: text,
+        icon: text,
+        wide: wide,
+        lang: lang,
+        list: wide,
+        rows: list_of(text)
+      }),
       fn state ->
+        body = body(state, {:safe, [{:page, []}]})
+
         parts(~HTML"""
         <html lang="{{state.lang}}">
           <head><title>{{state.text}} - Shop</title><link rel="icon" href="{{state.icon}}"></head>
-          {{body(state, {:safe, [{:page, []}]})}}
+          {{if state.list, do: [body], else: body}}
         </html>
         """)
       end
@@ -364,13 +445,15 @@ defmodule ARIA.TemplateTest do
   end
 
   # A page with a list of rows, in each sequence, and a place in each row.
-  defp page(state) do
-    parts(~HTML"""
+  defp page(state), do: state |> template() |> parts()
+
+  defp template(state) do
+    ~HTML"""
     <h1 class="{{state.class}}">{{state.error}}</h1>
     <table><tbody>{{Enum.map(state.rows, &row(&1, state.ids))}}</tbody></table>
     <%= if state.class == "a" do %><p>{{state.error}}</p>{{bold(state.error)}}<% end %>
     <%= for row <- state.rows do %><p id="{{row.id}}">{{row.count}}</p><% end %>
-    """)
+    """
   end
 
   defp row(row, ids) do

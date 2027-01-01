@@ -37,6 +37,7 @@ defmodule ARIA.LiveTest do
   alias ARIA.Live
   alias ARIA.Live.Page
   alias ARIA.Test.Echo
+  alias ARIA.Test.Rows
   alias ARIA.Test.Text
   alias ARIA.Test.Visit
   alias Web.AbortController
@@ -479,6 +480,103 @@ defmodule ARIA.LiveTest do
     # The browser did not ask for more.
     end_timer(page)
     assert click(id) == 410 and Process.alive?(page)
+  end
+
+  # A page with a long list. The result has the function that does a form, and gives the next
+  # chunk of the stream.
+  defp open_rows(headers) do
+    fetch = fn query, init ->
+      Live.fetch(Rows, Web.Request.new("http://localhost/" <> query, init))
+    end
+
+    html = Web.await(Response.text(fetch.("", [])))
+    id = id(html)
+    accept = Map.put(headers, "accept", "text/event-stream")
+    response = fetch.("?aria-page=#{id}", headers: accept)
+    reader = ReadableStream.get_reader(response.body)
+    first = chunk(reader).value
+    [_, name] = Regex.run(~r/id: ([\w-]+)/, first)
+
+    act = fn field ->
+      init = [method: "POST", body: form(field), headers: %{"aria-live" => name}]
+      assert fetch.("", init).status == 204
+      chunk(reader).value
+    end
+
+    [page] = :pg.get_members(Page, name)
+    encoding = Headers.get(response.headers, "content-encoding")
+    %{page: page, name: name, first: first, act: act, encoding: encoding}
+  end
+
+  defp decompress(chunk), do: chunk |> :zstd.decompress() |> IO.iodata_to_binary()
+
+  test "a browser that can read Zstandard gets each event in its own frames" do
+    plain = open_rows(%{"accept-encoding" => "gzip, deflate"})
+    zstd = open_rows(%{"accept-encoding" => "gzip, deflate, br, zstd"})
+    assert {plain.encoding, zstd.encoding} == {nil, "zstd"}
+    assert decompress(zstd.first) =~ ~r/^retry: \d+\nid: #{zstd.name}\/[\d.]+\nevent: page\n/
+
+    # A small event becomes no smaller: it has a frame with no compression.
+    for field <- ["one", "all", "one"] do
+      {event, chunk} = {plain.act.(field), zstd.act.(field)}
+      assert decompress(chunk) == String.replace(event, plain.name, zstd.name)
+
+      if field == "one",
+        do: assert(byte_size(chunk) == byte_size(event) + 12),
+        else: assert(byte_size(chunk) * 5 < byte_size(event))
+    end
+  end
+
+  test "the name of the process is not in a compressed frame with the text of the page" do
+    %{act: act, name: name} = open_rows(%{"accept-encoding" => "zstd"})
+
+    <<0x28, 0xB5, 0x2F, 0xFD, 0xA0, size::little-32, _block::24, first::binary-size(size),
+      rest::binary>> = act.("all")
+
+    assert first =~ ~r/^id: #{name}\/[\d.]+\n$/
+    assert decompress(rest) =~ "row-300"
+    refute decompress(rest) =~ name
+  end
+
+  test "a browser can refuse Zstandard" do
+    for {value, encoding} <- [
+          {"zstd", "zstd"},
+          {"br;q=1.0, zstd;q=0.5", "zstd"},
+          {"zstd;q=0.01", "zstd"},
+          {"gzip, zstd; q=0", nil},
+          {"zstd;q=0.00, gzip", nil},
+          {"xzstd", nil},
+          {"", nil}
+        ] do
+      assert {value, open_rows(%{"accept-encoding" => value}).encoding} == {value, encoding}
+    end
+  end
+
+  test "a page that waits has the parts of a long list in a small form" do
+    [one, two] = for _page <- 1..2, do: open_rows(%{})
+    base = fn page -> :sys.get_state(page).base end
+    parts = base.(one.page)
+    end_timer(one.page)
+    assert {:packed, data} = base.(one.page)
+    assert byte_size(data) * 10 < :erlang.external_size(parts)
+    end_timer(one.page)
+    assert base.(one.page) == {:packed, data}
+
+    # The same changes as in a page that did not wait.
+    for field <- ["one", "all"] do
+      change = one.act.(field)
+      assert change =~ "<template for="
+      assert String.replace(change, one.name, two.name) == two.act.(field)
+    end
+  end
+
+  test "the parts of a small page stay as they are while it waits" do
+    {page, id, _html} = load()
+    {200, _reader} = stream(id)
+    parts = :sys.get_state(page).base
+    assert is_list(parts)
+    end_timer(page)
+    assert :sys.get_state(page).base == parts
   end
 
   test "after a link, the page comes back with its new URL" do
