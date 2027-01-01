@@ -76,6 +76,14 @@ jobs:
       - name: Documentation
         run: mix docs --warnings-as-errors
 
+      # The numbers of this computer have no value: the steps of the two libraries must work.
+      - name: Try the benchmark
+        working-directory: examples/benchmark
+        run: |
+          mix deps.get --check-locked
+          MIX_ENV=prod mix compile --warnings-as-errors
+          mix benchmark click sort send back script
+
       - name: Test the board
         working-directory: examples/board
         run: |
