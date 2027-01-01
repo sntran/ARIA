@@ -53,6 +53,7 @@ defmodule ARIA.TLA.LivePageConformanceTest do
         html = "http://localhost/" |> fetch("0") |> then(&Web.await(Response.text(&1)))
         [_, version] = Regex.run(~r/version="([\d.]*)"/, html)
         html = Regex.replace(~r/<aria-live .*?>/, html, "<aria-live>")
+        html = Regex.replace(~r/<script .*?<\/script>/, html, "")
 
         run = %{
           model: SpecModel.start("LivePage", @limits),

@@ -16,7 +16,7 @@ defmodule ARIA.Live do
         def render(count) do
           ~HTML\"\"\"
           <form method="post">
-            <output><%= place "count", count %></output>
+            <output>{place "count", count}</output>
             <button name="add" value="1">Add one</button>
           </form>
           \"\"\"
@@ -28,10 +28,9 @@ defmodule ARIA.Live do
           <!doctype html>
           <html lang="en">
             <head>
-              <title><%= title "Counter" %></title>
-              <script type="module" src="/aria/live.js"></script>
+              <title>{title "Counter"}</title>
             </head>
-            <body><%= page %></body>
+            <body>{page}</body>
           </html>
           \"\"\"
         end
@@ -44,11 +43,9 @@ defmodule ARIA.Live do
 
       # Plug.Router
       match "/products/:id", to: MyApp.Product
-      get "/aria/:file", to: ARIA
 
       # Phoenix
       match :*, "/products/:id", MyApp.Product, []
-      get "/aria/:file", ARIA, []
 
   The module is also a handler of `Web`. A handler with its own routes gives the
   parameters to `fetch/3`.
@@ -60,6 +57,10 @@ defmodule ARIA.Live do
   `live.js`, the page has a stream of server-sent events, and a process on the server
   with its state. The process makes the page again after each event, compares it with the
   last one, and sends only the places that are different, each in a `<template for>`.
+
+  The script needs no tag in the document, and no route. The page adds the tag, and the
+  script comes from the URL of the page with the query `?aria-script=`. The browser keeps
+  it until the library changes. A `Content-Security-Policy` needs `script-src 'self'`.
 
   A link to a different page of `ARIA.Live` keeps the process and the stream, when the
   document around the two pages is the same. A link to a different URL loads it.
@@ -91,6 +92,11 @@ defmodule ARIA.Live do
   alias Web.Request
   alias Web.Response
   alias Web.URL
+
+  @path Path.join([__DIR__, "..", "..", "priv", "static", "live.js"])
+  @external_resource @path
+  @script File.read!(@path)
+  @script_url "?aria-script=" <> Base.encode16(:crypto.hash(:sha256, @script), case: :lower)
 
   @typedoc "The state of a page: any term."
   @type state :: term()
@@ -148,7 +154,7 @@ defmodule ARIA.Live do
 
   @doc """
   The document around the page. `page` is the element `<aria-live>` with the content of
-  `c:render/1`.
+  `c:render/1`, and the script.
   """
   @callback document(state(), page :: Template.t()) :: Template.t()
 
@@ -211,6 +217,9 @@ defmodule ARIA.Live do
 
       page != nil ->
         status(Page.show(page, module, context))
+
+      URL.search(context.url) =~ ~r/^\?aria-script=/ ->
+        script(URL.search(context.url))
 
       true ->
         html(module, module.state(context))
@@ -297,7 +306,7 @@ defmodule ARIA.Live do
        [
          ~s(<aria-live version="#{Changes.version(page)}" document="#{Changes.shape_hash(document)}">),
          page,
-         "</aria-live>"
+         ~s(</aria-live><script type="module" src="#{@script_url}"></script>)
        ]}
 
     html = state |> module.document(element) |> Template.to_iodata() |> IO.iodata_to_binary()
@@ -308,6 +317,15 @@ defmodule ARIA.Live do
         "cache-control" => "no-store",
         "vary" => "accept, aria-live"
       }
+    )
+  end
+
+  # The URL has the hash of the script. A page of an old version gets the new script one time.
+  defp script(url) do
+    cache = if url == @script_url, do: "public, max-age=31536000, immutable", else: "no-cache"
+
+    Response.new(@script,
+      headers: %{"content-type" => "text/javascript", "cache-control" => cache}
     )
   end
 

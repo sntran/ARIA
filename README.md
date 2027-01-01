@@ -2,8 +2,8 @@
 
 Accessible rich interactive applications for Elixir, with Web Standards. The library
 uses [Web](https://github.com/sntran/web), and works with each server that Plug
-supports. A page needs no build step, and loads one script, `live.js`, of 3 KB
-(compressed).
+supports. A page needs no build step. It loads one script of 3 KB (compressed), and adds
+the tag for it.
 
 | Part | What it does |
 | --- | --- |
@@ -31,7 +31,7 @@ defmodule MyApp.Counter do
     ~HTML"""
     <h1>Counter</h1>
     <form method="post">
-      <output><%= place "count", count %></output>
+      <output>{place "count", count}</output>
       <button name="add" value="1">Add one</button>
     </form>
     """
@@ -44,15 +44,17 @@ defmodule MyApp.Counter do
     <!doctype html>
     <html lang="en">
       <head>
-        <title><%= title "Counter" %></title>
-        <script type="module" src="/aria/live.js"></script>
+        <title>{title "Counter"}</title>
       </head>
-      <body><%= page %></body>
+      <body>{page}</body>
     </html>
     """
   end
 end
 ```
+
+`{value}` is an expression of Elixir, and `name={value}` is an attribute: see
+`ARIA.Template`.
 
 One click sends the form, and the server sends only the place that is different:
 
@@ -74,7 +76,6 @@ defmodule MyApp.Router do
   plug :match
   plug :dispatch
 
-  get "/aria/:file", to: ARIA
   match "/counter/:start", to: MyApp.Counter
 end
 ```
@@ -94,8 +95,6 @@ scope "/" do
 
   match :*, "/counter/:start", MyApp.Counter, []
 end
-
-get "/aria/:file", ARIA, []
 ```
 
 In a handler of Web, with a `Web.URLPattern`:
