@@ -1,0 +1,149 @@
+# ARIA
+
+Accessible rich interactive applications for Elixir, with Web Standards. The library
+uses [Web](https://github.com/sntran/web), and works with each server that Plug
+supports. The page needs no build step and no JavaScript framework.
+
+| Part | What it does |
+| --- | --- |
+| `ARIA.Live` | A page that shows each change at once: a click of the user, and a change of a different user. |
+| `ARIA.Template` | The templates, with the places of a page that can change. |
+| [Islands](guides/islands.md) | Custom elements for the work that stays in the browser. |
+
+## A page
+
+```elixir
+defmodule MyApp.Counter do
+  use ARIA.Live
+
+  # The first request, a new connection, or a link to this page.
+  @impl ARIA.Live
+  def state(%{params: %{"start" => start}}), do: String.to_integer(start)
+
+  # A form or a command.
+  @impl ARIA.Live
+  def submit(%{"add" => number}, count), do: count + String.to_integer(number)
+
+  # The content of the page.
+  @impl ARIA.Live
+  def render(count) do
+    ~HTML"""
+    <h1>Counter</h1>
+    <form method="post">
+      <output><%= place "count", count %></output>
+      <button name="add" value="1">Add one</button>
+    </form>
+    """
+  end
+
+  # The document around it.
+  @impl ARIA.Live
+  def document(_count, page) do
+    ~HTML"""
+    <!doctype html>
+    <html lang="en">
+      <head>
+        <title><%= title "Counter" %></title>
+        <script type="module" src="/aria/live.js"></script>
+      </head>
+      <body><%= page %></body>
+    </html>
+    """
+  end
+end
+```
+
+One click sends the form, and the server sends only the place that is different:
+
+```html
+<template for="count"><?start name="count">1<?end></template>
+```
+
+A screen reader reads the new number, because `<output>` is a live region of WAI-ARIA.
+With no script, the browser sends the same form, and gets the page.
+
+## The routes
+
+The page does not know its URL. It is a plug, and the router gives it a route:
+
+```elixir
+defmodule MyApp.Router do
+  use Plug.Router
+
+  plug :match
+  plug :dispatch
+
+  get "/aria/:file", to: ARIA
+  match "/counter/:start", to: MyApp.Counter
+end
+```
+
+In a router of Phoenix, use a pipeline with no `:accepts` and no `:protect_from_forgery`.
+The first one refuses a stream of events. The page does the work of the second one: it
+refuses a form of a different site.
+
+```elixir
+pipeline :aria do
+  plug :fetch_session
+  plug :put_secure_browser_headers
+end
+
+scope "/" do
+  pipe_through :aria
+
+  match :*, "/counter/:start", MyApp.Counter, []
+end
+
+get "/aria/:file", ARIA, []
+```
+
+In a handler of Web, with a `Web.URLPattern`:
+
+```elixir
+def fetch(request, _event) do
+  if match = URLPattern.exec(@counter, request.url),
+    do: ARIA.Live.fetch(MyApp.Counter, request, match.pathname.groups),
+    else: Response.new("Not Found", status: 404)
+end
+```
+
+A link from one page to a different page keeps the process and the stream. The browser
+gets only the new content.
+
+## The changes of other users
+
+A page names its channels. Each message of a `Web.BroadcastChannel` with this name makes
+the page again, and sends its changes:
+
+```elixir
+@impl ARIA.Live
+def channels(_state), do: ["products"]
+```
+
+## Install
+
+There is no release yet. The library needs Elixir 1.19 and Erlang/OTP 28, or later:
+
+```elixir
+{:aria, github: "sntran/ARIA"}
+```
+
+## Try it
+
+```shell
+mix deps.get
+mix run examples/shop.exs
+```
+
+Open the page in two windows, and click in one of them.
+
+## The standards
+
+| Part | Standard |
+| --- | --- |
+| The changes | [`<template for>`](https://github.com/WICG/declarative-partial-updates), with a fallback |
+| Server to browser | [Server-sent events](https://html.spec.whatwg.org/multipage/server-sent-events.html) |
+| Browser to server | Forms, and [commands](https://html.spec.whatwg.org/multipage/form-elements.html#attr-button-command) |
+| Links | [Navigation API](https://html.spec.whatwg.org/multipage/nav-history-apis.html#navigation-api) |
+| Islands | [Custom elements](https://html.spec.whatwg.org/multipage/custom-elements.html) and [import maps](https://html.spec.whatwg.org/multipage/webappapis.html#import-maps) |
+| Channels | [`BroadcastChannel`](https://html.spec.whatwg.org/multipage/web-messaging.html#broadcasting-to-other-browsing-contexts) |

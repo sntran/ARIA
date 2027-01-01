@@ -1,0 +1,130 @@
+defmodule ARIA.Test.Counter do
+  @moduledoc false
+  # A page for the tests. An agent has the data, and the number of the messages that the
+  # page took. The content of the page shows the state and the data, and `submit/2` can
+  # fail before or after its work.
+  use ARIA.Live
+
+  def start_link(channel), do: Agent.start_link(fn -> {channel, 0, 0} end, name: __MODULE__)
+  def child_spec(channel), do: %{id: __MODULE__, start: {__MODULE__, :start_link, [channel]}}
+  def data, do: Agent.get(__MODULE__, &elem(&1, 1))
+  def messages, do: Agent.get(__MODULE__, &elem(&1, 2))
+
+  def write do
+    channel =
+      Agent.get_and_update(__MODULE__, fn {name, data, messages} ->
+        {name, {name, data + 1, messages}}
+      end)
+
+    channel = Web.BroadcastChannel.new(channel)
+    Web.BroadcastChannel.post_message(channel, :changed)
+    Web.BroadcastChannel.close(channel)
+  end
+
+  @impl ARIA.Live
+  def state(%{params: params}), do: params["url"] || "0"
+
+  @impl ARIA.Live
+  def channels(_url), do: [Agent.get(__MODULE__, &elem(&1, 0))]
+
+  @impl ARIA.Live
+  def submit(%{"click" => fault}, url) do
+    if fault == "before", do: raise("a fault before the work")
+    write()
+    if fault == "after", do: raise("a fault after the work")
+    url
+  end
+
+  @impl ARIA.Live
+  def message(:changed, url) do
+    Agent.update(__MODULE__, fn {name, data, messages} -> {name, data, messages + 1} end)
+    url
+  end
+
+  @impl ARIA.Live
+  def render(url), do: ~HTML|<%= place "url", url %> <%= place "data", data() %>|
+
+  @impl ARIA.Live
+  def document(url, page), do: ~HTML|<title><%= title "Page #{url}" %></title><%= page %>|
+end
+
+defmodule ARIA.Test.Patch do
+  @moduledoc false
+  # The steps of the browser for a `<template for>`, on the text of a page. The tests use
+  # it as the reference for the changes.
+
+  def apply(html, changes) do
+    ~r/<template for="(.*?)">(.*?)<\/template>/s
+    |> Regex.scan(IO.iodata_to_binary(changes))
+    |> Enum.reduce(html, fn [_all, name, new], html ->
+      marker = ~r/<\?(start|marker) name="#{Regex.escape(name)}">/
+      [before, first, rest] = Regex.split(marker, html, include_captures: true, parts: 2)
+      before <> new <> after_end(rest, if(first =~ "marker", do: 0, else: 1))
+    end)
+  end
+
+  defp after_end(html, 0), do: html
+
+  defp after_end(html, level) do
+    [_before, marker, rest] =
+      Regex.split(~r/<\?(start .*?|end)>/, html, include_captures: true, parts: 2)
+
+    after_end(rest, if(marker == "<?end>", do: level - 1, else: level + 1))
+  end
+end
+
+defmodule ARIA.Test.Echo do
+  @moduledoc false
+  # A page with a different document. Its state has all that the callbacks get.
+  use ARIA.Live
+
+  @impl ARIA.Live
+  def state(%{url: url, params: params, assigns: assigns}),
+    do: %{
+      url: Web.URL.href(url),
+      params: params,
+      user: assigns[:user],
+      channels: List.wrap(params["id"]),
+      log: []
+    }
+
+  @impl ARIA.Live
+  def channels(state), do: state.channels
+
+  @impl ARIA.Live
+  def submit(%{"file" => file}, state) do
+    # A page can read a file more than one time.
+    [text, text] = for _read <- 1..2, do: Web.await(Web.Blob.text(file))
+    log(state, {file.name, text})
+  end
+
+  def submit(%{"leave" => _}, state), do: %{state | channels: ["other"]}
+  def submit(%{"same" => _}, state), do: state
+  def submit(fields, state), do: log(state, fields)
+
+  @impl ARIA.Live
+  def message(data, state), do: log(state, {:message, data})
+
+  defp log(state, item), do: %{state | log: state.log ++ [item]}
+
+  @impl ARIA.Live
+  def render(state), do: ~HTML|<pre><%= place "state", inspect(state, limit: :infinity) %></pre>|
+
+  @impl ARIA.Live
+  def document(_state, page), do: ~HTML|<!doctype html><title>Echo</title><%= page %>|
+end
+
+defmodule ARIA.Test.Text do
+  @moduledoc false
+  # A page with no form, and with no channel.
+  use ARIA.Live
+
+  @impl ARIA.Live
+  def state(_context), do: nil
+
+  @impl ARIA.Live
+  def render(nil), do: ~HTML|text|
+
+  @impl ARIA.Live
+  def document(nil, page), do: ~HTML|<!doctype html><title>Text</title><%= page %>|
+end
