@@ -16,7 +16,7 @@ defmodule ARIA.Live do
         def render(count) do
           ~HTML\"\"\"
           <form method="post">
-            <output>{place "count", count}</output>
+            <output>{{place "count", count}}</output>
             <button name="add" value="1">Add one</button>
           </form>
           \"\"\"
@@ -28,9 +28,9 @@ defmodule ARIA.Live do
           <!doctype html>
           <html lang="en">
             <head>
-              <title>{title "Counter"}</title>
+              <title>{{title "Counter"}}</title>
             </head>
-            <body>{page}</body>
+            <body>{{page}}</body>
           </html>
           \"\"\"
         end

@@ -31,7 +31,7 @@ defmodule MyApp.Counter do
     ~HTML"""
     <h1>Counter</h1>
     <form method="post">
-      <output>{place "count", count}</output>
+      <output>{{place "count", count}}</output>
       <button name="add" value="1">Add one</button>
     </form>
     """
@@ -44,17 +44,16 @@ defmodule MyApp.Counter do
     <!doctype html>
     <html lang="en">
       <head>
-        <title>{title "Counter"}</title>
+        <title>{{title "Counter"}}</title>
       </head>
-      <body>{page}</body>
+      <body>{{page}}</body>
     </html>
     """
   end
 end
 ```
 
-`{value}` is an expression of Elixir, and `name={value}` is an attribute: see
-`ARIA.Template`.
+`{{value}}` is an expression of Elixir: see `ARIA.Template`.
 
 One click sends the form, and the server sends only the place that is different:
 
@@ -143,6 +142,7 @@ Open <http://localhost:4000> in two windows, and click in one of them. The
 
 | Part | Standard |
 | --- | --- |
+| The values | [`{{value}}` of DOM Parts](https://github.com/WICG/webcomponents/blob/gh-pages/proposals/DOM-Parts-Declarative-Template.md), a proposal |
 | The changes | [`<template for>`](https://github.com/WICG/declarative-partial-updates), with a fallback |
 | Server to browser | [Server-sent events](https://html.spec.whatwg.org/multipage/server-sent-events.html) |
 | Browser to server | Forms, and [commands](https://html.spec.whatwg.org/multipage/form-elements.html#attr-button-command) |

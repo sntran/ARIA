@@ -15,19 +15,19 @@ defmodule ARIA.TemplateTest do
 
     template = ~HTML"""
     <% name = name <> "!" %><h1><%= name %></h1>
-    <%= for item <- items do %><li>{item}</li><% end %><%= if false do %>no<% end %>
+    <%= for item <- items do %><li>{{item}}</li><% end %><%= if false do %>no<% end %>
     """
 
     assert html(template) =~ "<h1>Tea!</h1>\n<li>1</li><li>2</li>\n"
 
-    assert html(~HTML|{:atom} {1.5} {raw "<b>"} {title "a & b"}|) ==
+    assert html(~HTML|{{:atom}} {{1.5}} {{raw "<b>"}} {{title "a & b"}}|) ==
              "atom 1.5 <b> a &#38; b"
   end
 
   property "a value cannot add a tag or leave an attribute" do
     check all(text <- string(:printable), attack <- member_of([~s(">), "<b>", "'", "&", ""])) do
       value = text <> attack
-      html = html(~HTML|<p title={value}>{value}</p>|)
+      html = html(~HTML|<p title="{{value}}">{{value}}</p>|)
       assert html == html(~HTML|<p title="<%= value %>"><%= value %></p>|)
       assert [_, one, two] = Regex.run(~r/^<p title="([^"<>']*)">([^"<>']*)<\/p>$/s, html)
       assert one == two and unescape(one) == value
@@ -70,12 +70,12 @@ defmodule ARIA.TemplateTest do
 
   test "an initial value and a title do not change the page" do
     [old, new] =
-      for text <- ["a", "b"], do: place("page", ~HTML|{initial text}{title text}|)
+      for text <- ["a", "b"], do: place("page", ~HTML|{{initial text}}{{title text}}|)
 
     [{:place, _, old_parts}, {:place, _, new_parts}] = [old, new]
     assert Changes.shape_hash({:safe, old_parts}) == Changes.shape_hash({:safe, new_parts})
     assert Changes.changes(place("page", initial("a")), place("page", initial("b"))) == []
-    assert Changes.title(~HTML|<title>{title "a"}</title>|) == "a"
+    assert Changes.title(~HTML|<title>{{title "a"}}</title>|) == "a"
     assert Changes.title(~HTML|<title>a</title>|) == nil
   end
 

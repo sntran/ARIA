@@ -32,16 +32,16 @@ defmodule Shop.List do
     ~HTML"""
     <h1>Products</h1>
     <form>
-      <input name="q" value={initial state.q} aria-label="Search">
+      <input name="q" value="{{initial state.q}}" aria-label="Search">
       <button>Search</button>
     </form>
     <form method="post">
-      <table><tbody>{list "rows", Enum.map(Products.search(state.q), &row/1)}</tbody></table>
+      <table><tbody>{{list "rows", Enum.map(Products.search(state.q), &row/1)}}</tbody></table>
     </form>
     <form method="post">
       <input name="name" aria-label="Name" maxlength="40">
       <button name="action" value="add">Add</button>
-      <output>{place "error", state.error}</output>
+      <output>{{place "error", state.error}}</output>
     </form>
     """
   end
@@ -49,16 +49,16 @@ defmodule Shop.List do
   defp row(product) do
     place("row-#{product.id}", ~HTML"""
     <tr>
-      <td><a href={"/products/#{product.id}"}>{product.name}</a></td>
-      <td>{place "stock-#{product.id}", product.stock}</td>
+      <td><a href="/products/{{product.id}}">{{product.name}}</a></td>
+      <td>{{place "stock-#{product.id}", product.stock}}</td>
       <td>
-        <button name="less" value={product.id}>-</button>
-        <button name="more" value={product.id}>+</button>
-        <button type="button" command="show-modal" commandfor={"delete-#{product.id}"}>Delete</button>
-        <dialog id={"delete-#{product.id}"}>
-          Delete {product.name}?
-          <button type="button" command="close" commandfor={"delete-#{product.id}"}>Keep</button>
-          <button name="delete" value={product.id}>Delete</button>
+        <button name="less" value="{{product.id}}">-</button>
+        <button name="more" value="{{product.id}}">+</button>
+        <button type="button" command="show-modal" commandfor="delete-{{product.id}}">Delete</button>
+        <dialog id="delete-{{product.id}}">
+          Delete {{product.name}}?
+          <button type="button" command="close" commandfor="delete-{{product.id}}">Keep</button>
+          <button name="delete" value="{{product.id}}">Delete</button>
         </dialog>
       </td>
     </tr>
