@@ -412,7 +412,8 @@ defmodule ARIA.Live.Page do
   defp first_event(id, version),
     do: ["retry: #{Enum.random(500..1_500)}\nid: ", id, "\nevent: page\ndata: ", version, "\n\n"]
 
-  # The version of the page now, and the event that changes the page of the browser.
+  # The version of the page now, and the event that changes the page of the browser. Only the
+  # first event of a stream needs that version.
   defp change(%{changed: false} = page), do: {page.version, "", page}
 
   defp change(page) do
@@ -426,15 +427,12 @@ defmodule ARIA.Live.Page do
         do: Changes.changes_since(page.base, new),
         else: Changes.changes(page.base, new)
 
+    current = if not page.opened, do: Changes.version(new, document)
     page = %{page | document: shown, base: new, changed: false}
 
     case IO.iodata_to_binary([document_html, html]) do
-      "" ->
-        {Changes.version(new, document), "", page}
-
-      html ->
-        page = %{page | version: Changes.version(new, shown)}
-        {Changes.version(new, document), html, page}
+      "" -> {current, "", page}
+      html -> {current, html, %{page | version: Changes.version(new, shown)}}
     end
   end
 

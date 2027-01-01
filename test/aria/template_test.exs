@@ -298,6 +298,42 @@ defmodule ARIA.TemplateTest do
   defp change(name, html),
     do: ~s(<template for="#{name}"><?start name="#{name}">#{html}<?end></template>)
 
+  test "a list changes its items, and a list in which no item stays is one place" do
+    page = fn texts ->
+      parts(~HTML|<ul>{{for text <- texts, do: ~HTML(<li id="{{text}}">{{text}}</li>)}}</ul>|)
+    end
+
+    names = fn old, new ->
+      html = IO.iodata_to_binary(Changes.changes(page.(old), page.(new)))
+      for [_all, name] <- Regex.scan(~r/<template for="(.*?)">/, html), do: name
+    end
+
+    assert names.(["a", "b"], ["c", "d"]) == ["1"]
+    assert names.(["a", "b"], []) == ["1"]
+    assert names.([], ["a", "b"]) == ["1-last"]
+    assert names.(["a", "b"], ["a", "b", "c", "d"]) == ["1-last"]
+    assert names.(["a", "b"], ["c", "d", "a", "b"]) == ["1.a"]
+    assert names.(["a", "b", "c"], ["a", "c"]) == ["1.b"]
+    # An item that goes to a different position, and a different sequence.
+    assert names.(["a", "b", "c"], ["b", "c", "a"]) == ["1.a", "1-last"]
+    assert names.(["a", "b", "c", "d"], ["d", "c", "b", "a"]) == ["1"]
+  end
+
+  test "an item with no id, or with the id of a different item, keeps its number" do
+    for id <- [nil, "same"] do
+      page = fn texts, old ->
+        parts(~HTML|{{for text <- texts, do: ~HTML(<p id="{{id}}">{{text}}</p>)}}|, old)
+      end
+
+      old = page.(["a", "b", "c"], nil)
+      new = page.(["a", "x", "c"], old)
+      html = IO.iodata_to_binary(Changes.changes(old, new))
+      assert [[_all, "1.2" <> _]] = Regex.scan(~r/<template for="(.*?)">/, html)
+      assert html =~ "x"
+      assert Changes.html(new) == Changes.html(page.(["a", "x", "c"], nil))
+    end
+  end
+
   test "a list that becomes a text changes only its place" do
     page = fn value -> parts(~HTML|a {{value}}|) end
     changes = fn old, new -> IO.iodata_to_binary(Changes.changes(page.(old), page.(new))) end

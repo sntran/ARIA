@@ -598,6 +598,21 @@ defmodule ARIA.LiveTest do
     assert_received {:init, ^page}
   end
 
+  test "the version of a change has the document that the browser shows" do
+    {_page, first, _html} = load(%{"fault" => "document"})
+    {200, reader} = stream(first)
+    [_, id] = Regex.run(~r/^id: (.*)$/m, chunk(reader).value)
+    document = fn id -> id |> version() |> String.split(".") |> Enum.drop(2) end
+
+    # The click gives a document with a different text, and the browser keeps the old one. A
+    # new process then tells the browser to load the page.
+    assert click(id) == 204
+    "id: " <> text = chunk(reader).value
+    [new, change] = String.split(text, "\n", parts: 2)
+    assert change == "data: #{change("1", 1)}\n\n"
+    assert version(new) != version(id) and document.(new) == document.(id)
+  end
+
   test "a page with no stream stops after a time" do
     {page, id, _html} = load()
     monitor = Process.monitor(page)

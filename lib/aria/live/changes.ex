@@ -89,6 +89,8 @@ defmodule ARIA.Live.Changes do
   a text that is not in a place is different, the browser keeps its document until it loads
   a page. `old` is only a version after a new connection.
   """
+  def document_changes(same, same), do: {[], same}
+
   def document_changes(old, new) do
     cond do
       document_version(old) == document_version(new) -> {[], new}
@@ -158,12 +160,14 @@ defmodule ARIA.Live.Changes do
   defp compare({:item, _, _, _, _} = old, {:item, _, _, _, _} = new, path),
     do: compare(item(old), item(new), path)
 
+  # Most changes of a list add, remove, or change some items, and the other items keep their
+  # sequence: one walk finds them. A list with a different change needs more work.
   defp compare({:list, name, old}, {:list, name, new} = list, path) do
-    {before, now} = {names(old), names(new)}
-
-    if before == now,
-      do: Enum.zip_with(old, new, &compare(&1, &2, path <> name <> ".")),
-      else: compare_lists(list, old, {before, now}, path)
+    case walk(old, new, path <> name, {[], [], [], false}) do
+      {removed, html, stay?} when stay? or old == [] -> [removed | html]
+      {_removed, _html, false} -> patch(list, path)
+      :different -> compare_lists(list, old, {names(old), names(new)}, path)
+    end
   end
 
   # A value that was a list, and is now a text.
@@ -179,6 +183,53 @@ defmodule ARIA.Live.Changes do
   end
 
   defp compare(_old, _new, _path), do: :different
+
+  # The result is the HTML that removes items, the HTML of the other changes, and if an item
+  # stays. An item that goes to a different position can be removed and then added, thus the
+  # HTML that removes items comes first.
+  defp walk([], [], list, {removed, html, added, stay?}),
+    do: {removed, [html | add_last(added, list)], stay?}
+
+  defp walk([same | old], [same | new], list, {removed, html, [], _stay?}),
+    do: walk(old, new, list, {removed, html, [], true})
+
+  defp walk(
+         [{:item, name, _, _, _} = item | old],
+         [{:item, name, _, _, _} = new_item | new],
+         list,
+         {removed, html, added, _stay?}
+       ),
+       do: walk(old, new, list, {removed, [html | stay(item, new_item, added, list)], [], true})
+
+  defp walk([item | old], [], list, changes), do: remove(item, old, [], list, changes)
+
+  defp walk(
+         [item | [{:item, name, _, _, _} | _] = old],
+         [{:item, name, _, _, _} | _] = new,
+         list,
+         changes
+       ),
+       do: remove(item, old, new, list, changes)
+
+  defp walk([], [item | new], list, changes), do: add(item, [], new, list, changes)
+
+  defp walk(
+         [{:item, name, _, _, _} | _] = old,
+         [item | [{:item, name, _, _, _} | _] = new],
+         list,
+         changes
+       ),
+       do: add(item, old, new, list, changes)
+
+  defp walk(_old, _new, _list, _changes), do: :different
+
+  defp remove(item, old, new, list, {removed, html, added, stay?}) do
+    removed = [removed | template(list <> "." <> elem(item, 1), "")]
+    walk(old, new, list, {removed, html, added, stay?})
+  end
+
+  defp add(item, old, new, list, {removed, html, added, stay?}),
+    do: walk(old, new, list, {removed, html, [added | html(item, list <> ".")], stay?})
 
   # When the items that stay have a new sequence, or no item stays, the list
   # changes as one place.
@@ -201,21 +252,24 @@ defmodule ARIA.Live.Changes do
     {html, added} =
       Enum.reduce(new, {[], []}, fn {:item, name, _, _, _} = item, {html, added} ->
         case old do
-          %{^name => same} when added == [] ->
-            {[html, compare(same, item, path)], []}
-
-          %{^name => _same} ->
-            {[html, template(path <> name, [added, html(item, path)])], []}
+          %{^name => same} ->
+            {[html | stay(same, item, added, list)], []}
 
           %{} ->
             {html, [added, html(item, path)]}
         end
       end)
 
-    if added == [],
-      do: html,
-      else: [html, template(list <> "-last", [added, last(list)])]
+    [html | add_last(added, list)]
   end
+
+  defp stay(old, new, [], list), do: compare(old, new, list <> ".")
+
+  defp stay(_old, {:item, name, _, _, _} = item, added, list),
+    do: template(list <> "." <> name, [added | html(item, list <> ".")])
+
+  defp add_last([], _list), do: []
+  defp add_last(added, list), do: template(list <> "-last", [added, last(list)])
 
   defp patch({_kind, name, _parts} = place, path), do: template(path <> name, html(place, path))
   defp template(name, html), do: [~s(<template for="), name, ~s(">), html, "</template>"]
