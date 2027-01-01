@@ -4,10 +4,10 @@ defmodule ARIA do
 
     * `ARIA.Live` - a page that shows each change at once.
     * `ARIA.Template` - the templates of its HTML.
-    * Islands - custom elements that the browser loads only when a page has them. See the
-      guide [Islands](islands.md).
+    * Components - functions that give HTML, with a declarative shadow root for the look.
+      See the guide [Components](components.md).
 
-  This module is the plug, and the handler of `Web`, for the scripts of the library:
+  This module is the plug, and the handler of `Web`, for the script `live.js`:
 
       get "/aria/:file", to: ARIA
   """
@@ -16,7 +16,7 @@ defmodule ARIA do
   alias Web.Response
   alias Web.URL
 
-  @scripts (for name <- ["live.js", "islands.js"], into: %{} do
+  @scripts (for name <- ["live.js"], into: %{} do
               path = Path.join([__DIR__, "..", "priv", "static", name])
               @external_resource path
               {name, File.read!(path)}
@@ -30,7 +30,7 @@ defmodule ARIA do
     def call(conn, _options), do: Web.call(conn, &fetch/2)
   end
 
-  @doc "The response with a script: `live.js`, or `islands.js`."
+  @doc "The response with the script `live.js`."
   def fetch(%{method: method} = request, _event) when method in ["GET", "HEAD"] do
     case @scripts[Path.basename(URL.pathname(URL.new(Request.url(request))))] do
       nil ->

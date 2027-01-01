@@ -13,7 +13,9 @@ the code, the names, the log text, and the commit messages.
 - Use the parts that a Standard has: a form, a link, an event, an element. A page must
   work with no script where possible.
 - Use a proposal only with a fallback for the browsers that do not have it.
-- Add no JavaScript library, and no build step.
+- Add no JavaScript library, and no build step. `live.js` is the only script.
+- Use an element that keeps its state itself before you write a script: see
+  [Components](guides/components.md).
 - Follow WAI-ARIA and the
   [ARIA Authoring Practices Guide](https://www.w3.org/WAI/ARIA/apg/).
 

@@ -65,7 +65,8 @@ defmodule ARIA.Live do
   document around the two pages is the same. A link to a different URL loads it.
 
   Each open page has a connection. With HTTP/1.1, a browser makes at most six connections
-  to a server: use HTTP/2 when a user opens many pages.
+  to a server: use HTTP/2 when a user opens many pages. A server that stops waits for its
+  connections, for example 15 seconds in Bandit: set a shorter `shutdown_timeout`.
 
   A fault in a callback stops the process. The browser connects again, and gets the
   page of its URL.
@@ -265,9 +266,14 @@ defmodule ARIA.Live do
 
     # The URL gives this state again: after a redirect, a reload does not send the form.
     if state == module.state(context),
-      do: Response.redirect(URL.href(context.url), 303),
+      do: Response.new("", status: 303, headers: %{"location" => location(context.url)}),
       else: html(module, state)
   end
+
+  # The location is relative: behind a proxy with TLS, the page does not know its scheme.
+  # The dot makes sure that a path such as `//example.com` stays on this server.
+  defp location(url),
+    do: "./" <> List.last(String.split(URL.pathname(url), "/")) <> URL.search(url)
 
   defp fields(request) do
     # A form of a request gives each file as a stream. This step puts all the form in
