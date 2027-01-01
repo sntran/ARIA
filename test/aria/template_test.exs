@@ -191,6 +191,24 @@ defmodule ARIA.TemplateTest do
         do: assert(IO.iodata_to_binary(Changes.changes_since(version, page)) == all)
   end
 
+  test "after a new connection, a form around a different value keeps its text" do
+    page = fn names, count ->
+      parts(~HTML"""
+      {{~HTML|<form><ul>{{for name <- names, do: ~HTML(<li id="{{name}}">)}}</ul><input>{{count}}</form>|}}
+      """)
+    end
+
+    version = Changes.version(page.([], 1))
+    html = IO.iodata_to_binary(Changes.changes_since(version, page.(["a"], 2)))
+
+    assert for([_all, name] <- Regex.scan(~r/<template for="(.*?)">/, html), do: name) == [
+             "1.1",
+             "1.2"
+           ]
+
+    refute html =~ "<input>"
+  end
+
   # A page with a list of rows, in each sequence, and a place in each row.
   defp page(state) do
     parts(~HTML"""

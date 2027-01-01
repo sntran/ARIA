@@ -21,14 +21,15 @@ defmodule ARIA.Live.Changes do
 
   @doc """
   The HTML for a page that the browser has already, with its version. The content of
-  that page is not known: for a different version, the result has all the places.
+  that page is not known: for a different version, the result has all the smallest places,
+  thus the forms around them keep their text.
   """
   def changes_since(version, page) do
     [shape, _hash] = String.split(version(page), ".")
 
     cond do
       version == version(page) -> []
-      String.starts_with?(version, shape <> ".") -> page |> places() |> Enum.map(&patch(&1, ""))
+      String.starts_with?(version, shape <> ".") -> places(page, "")
       true -> template("page", html(page))
     end
   end
@@ -144,14 +145,26 @@ defmodule ARIA.Live.Changes do
   # The end of a list: a place for new items.
   defp last(list), do: [~s(<?marker name="), list, ~s(-last">)]
 
-  defp places({kind, _name, _parts} = place) when kind in [:place, :list], do: [place]
-  defp places(parts) when is_list(parts), do: Enum.flat_map(parts, &places/1)
-  defp places(_text), do: []
+  # The changes of all the smallest places, and of the lists.
+  defp places({:place, name, parts} = place, path) do
+    with [] <- places(parts, path <> name <> "."), do: [patch(place, path)]
+  end
 
-  defp shape({kind, name, _parts}) when kind in [:place, :list], do: name
+  defp places({:list, _name, _items} = list, path), do: [patch(list, path)]
+  defp places(parts, path) when is_list(parts), do: Enum.flat_map(parts, &places(&1, path))
+  defp places(_text, _path), do: []
+
+  # The text of a place with no smaller places can be different.
+  defp shape({:place, name, parts}),
+    do: if(places?(parts), do: [name, shape(parts)], else: name)
+
+  defp shape({:list, name, _items}), do: name
   defp shape({kind, _value}) when kind in [:initial, :id], do: ""
   defp shape(parts) when is_list(parts), do: Enum.map(parts, &shape/1)
   defp shape(text), do: text
+
+  defp places?(parts) when is_list(parts), do: Enum.any?(parts, &places?/1)
+  defp places?(part), do: match?({_kind, _name, _parts}, part)
 
   defp hash(term), do: :erlang.phash2(term, 4_294_967_296)
 end

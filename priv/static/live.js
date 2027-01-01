@@ -28,8 +28,11 @@ function connect() {
   source.addEventListener("title", ({ data }) => change(() => (document.querySelector("title").innerHTML = data)));
   source.addEventListener("url", ({ data }) => change(() => visited?.(data)));
   source.onmessage = ({ data, lastEventId }) => change(async () => {
+    const { activeElement } = document;
+    const parents = ids(activeElement);
     await patch(data);
     version = lastEventId;
+    if (!activeElement?.isConnected) focus(parents);
   });
   // The browser can connect again by itself, but only to the first URL.
   source.onerror = () => {
@@ -157,6 +160,26 @@ function patch(html) {
     // This method also makes the shadow root of `<template shadowrootmode>`.
     templates.setHTMLUnsafe ? templates.setHTMLUnsafe(html) : (templates.innerHTML = html);
     for (const template of [...templates.content.children]) replace(template);
+  }
+}
+
+// The names of an element and of its parents.
+function ids(element) {
+  const names = [];
+  for (; element; element = element.parentElement) if (element.id) names.push(element.id);
+  return names;
+}
+
+// A change removed the element with the focus. The focus goes to the new element with the
+// same `id`, or to the first control in it. If there is none, a parent does the same.
+function focus(names) {
+  for (const name of names) {
+    const element = document.getElementById(name);
+    const controls = element?.querySelectorAll("a[href], button, input, select, textarea, summary, [tabindex]") ?? [];
+    for (const control of element ? [element, ...controls] : []) {
+      control.focus();
+      if (document.activeElement === control) return;
+    }
   }
 }
 
