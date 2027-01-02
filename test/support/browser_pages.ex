@@ -225,6 +225,46 @@ defmodule ARIA.Test.Browser.Pages.Wait do
       ~HTML|<!doctype html><html lang="en"><head><title>Wait</title></head><body>{{page}}</body></html>|
 end
 
+defmodule ARIA.Test.Browser.Pages.Late do
+  @moduledoc false
+  # Two values that come later. The test gets the functions that give them.
+  use ARIA.Live
+
+  alias ARIA.Test.Browser.Pages
+  alias Web.Promise
+
+  @impl ARIA.Live
+  def init(_context) do
+    {name, give_name, _fail} = Promise.with_resolvers()
+    {items, give_items, fail} = Promise.with_resolvers()
+    Pages.tell({:late, give_name, give_items, fail})
+    %{name: name, items: items, count: 0}
+  end
+
+  @impl ARIA.Live
+  def submit(_fields, state), do: %{state | count: state.count + 1}
+
+  @impl ARIA.Live
+  def render(state) do
+    ~HTML"""
+    <h1>{{text(state.name)}}</h1>
+    <form method="post"><input id="typed" name="typed"><button>{{state.count}}</button></form>
+    <ul>{{items(state.items)}}</ul>
+    """
+  end
+
+  defp text(%Promise{}), do: "…"
+  defp text(text), do: text
+
+  defp items(%Promise{}), do: ~HTML"<li>They come soon.</li>"
+  defp items(items), do: for(item <- items, do: ~HTML|<li id="{{item}}">{{item}}</li>|)
+
+  @impl ARIA.Live
+  def document(state, page),
+    do:
+      ~HTML|<!doctype html><html lang="en"><head><title>{{text(state.name)}}</title></head><body>{{page}}<footer>{{text(state.name)}}</footer></body></html>|
+end
+
 defmodule ARIA.Test.Browser.Pages do
   @moduledoc false
   # The pages of the tests in a browser. A page tells the test each call of `init/1`.
@@ -236,6 +276,7 @@ defmodule ARIA.Test.Browser.Pages do
   match "/count/:name", to: __MODULE__.Count
   match "/document/:name", to: __MODULE__.Document
   match "/form", to: __MODULE__.Form
+  match "/late", to: __MODULE__.Late
   match "/search", to: __MODULE__.Search
   match "/wait", to: __MODULE__.Wait
   get "/file", do: send_resp(conn, 200, "file")

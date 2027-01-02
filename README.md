@@ -169,16 +169,47 @@ the page again, and sends its changes:
 def channels(_state), do: ["products"]
 ```
 
+## Slow data
+
+A promise in the state becomes its value. The browser shows the page at once, and the slow
+data comes later:
+
+```elixir
+alias Web.Promise
+
+@impl ARIA.Live
+def init(%{params: %{"id" => id}}) do
+  %{
+    product: Products.get(id),
+    reviews: id |> Promise.resolve() |> Promise.then(&Reviews.all/1)
+  }
+end
+
+@impl ARIA.Live
+def render(state) do
+  ~HTML"""
+  <h1>{{state.product.name}}</h1>
+  <section aria-label="Reviews">{{reviews(state.reviews)}}</section>
+  """
+end
+
+defp reviews(%Promise{}), do: ~HTML"<p>The reviews come soon.</p>"
+defp reviews(reviews), do: ~HTML"<ul>{{for review <- reviews, do: review(review)}}</ul>"
+```
+
+The data comes at the end of the same HTML, as a `<template for>`, or as an event when the
+script is there. Thus a search engine gets it too, and the page operates before it comes. A
+form can also put a promise in the state, for long work: see "Slow data" in `ARIA.Live`.
+
 ## Data from a different server
 
-`init/1` can read the data of a page with `Web.fetch/2`. It runs one time for a page, thus
-the other server gets one request:
+`Web.fetch/2` gives a promise, thus the page does not wait for the other server:
 
 ```elixir
 @impl ARIA.Live
 def init(%{params: %{"city" => city}}) do
-  response = Web.await(Web.fetch("https://weather.example/#{city}"))
-  Web.await(Web.Response.json(response))
+  weather = Web.fetch("https://weather.example/#{city}")
+  %{city: city, weather: Promise.then(weather, &Web.Response.json/1)}
 end
 ```
 
@@ -223,7 +254,8 @@ Phoenix LiveView, and measures the two.
 | Part | Standard |
 | --- | --- |
 | The values | [`{{value}}` of DOM Parts](https://github.com/WICG/webcomponents/blob/gh-pages/proposals/DOM-Parts-Declarative-Template.md), a proposal |
-| The changes | [`<template for>`](https://github.com/WICG/declarative-partial-updates), with a fallback |
+| The changes, and the slow data | [`<template for>`](https://github.com/WICG/declarative-partial-updates), with a fallback |
+| A value that comes later | [`Promise`](https://tc39.es/ecma262/multipage/control-abstraction-objects.html#sec-promise-objects) |
 | Server to browser, and the new connection | [Server-sent events](https://html.spec.whatwg.org/multipage/server-sent-events.html), with `Last-Event-ID` |
 | Browser to server | Forms, and [commands](https://html.spec.whatwg.org/multipage/form-elements.html#attr-button-command) |
 | Links, and the sign of a slow request | [Navigation API](https://html.spec.whatwg.org/multipage/nav-history-apis.html#navigation-api) |

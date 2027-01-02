@@ -21,7 +21,7 @@ defmodule ARIA.ReadmeTest do
 
     conn = router.call(conn(:post, "/counter/41", %{"add" => "1"}), router.init([]))
     assert conn.resp_body =~ ~s(<output><?start name="1">42<?end></output>)
-    [_all, script] = Regex.run(~r/<script type="module" src="(.*?)">/, conn.resp_body)
+    [_all, script] = Regex.run(~r/<script defer src="(.*?)">/, conn.resp_body)
     conn = router.call(conn(:get, "/counter/41" <> script), router.init([]))
     assert conn.resp_body =~ "new EventSource("
   end
@@ -48,13 +48,16 @@ defmodule ARIA.ReadmeTest do
         """
         defmodule MyApp.Weather do
           use ARIA.Live
+          alias Web.Promise
           #{String.replace(code, "https://weather.example", "http://localhost:#{port}")}
           @impl ARIA.Live
           def submit(_fields, state), do: state
           @impl ARIA.Live
           def document(_state, page), do: ~HTML|<body>{{page}}</body>|
           @impl ARIA.Live
-          def render(state), do: ~HTML|{{state["degrees"]}}|
+          def render(state), do: ~HTML|<p>{{state.city}}</p>{{weather(state.weather)}}|
+          defp weather(%Promise{}), do: ~HTML|<p>wait</p>|
+          defp weather(weather), do: ~HTML|<p>{{weather["degrees"]}}</p>|
         end
         """
       ],
@@ -68,7 +71,7 @@ defmodule ARIA.ReadmeTest do
 
     for _user <- 1..3 do
       conn = %{conn(:get, "/") | path_params: %{"city" => "hanoi"}}
-      assert page.call(conn, []).resp_body =~ ~s(<?start name="1">21<?end>)
+      assert page.call(conn, []).resp_body =~ ~r/>wait<.*<template for.*21<\?end>/s
     end
 
     assert_received "/hanoi"

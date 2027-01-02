@@ -196,3 +196,47 @@ defmodule ARIA.Test.Visit do
 
   def document(_state, page), do: ~HTML|<!doctype html><title>Visit</title>{{page}}|
 end
+
+defmodule ARIA.Test.Late do
+  @moduledoc false
+  # A page whose values come later. Its request has the functions that give the promises, and
+  # that can change the state after a form.
+  use ARIA.Live
+
+  alias Web.Promise
+
+  @doc """
+  The `init` of a state with promises. The page has the promises, thus they stop with it.
+  `state` is a function of their list. The process `test` gets the functions that end them.
+  """
+  def init(count, test, state) do
+    fn ->
+      {promises, resolve} =
+        Enum.unzip(for _ <- 1..count, do: Promise.with_resolvers() |> Tuple.delete_at(2))
+
+      send(test, {:resolve, resolve})
+      state.(promises)
+    end
+  end
+
+  @impl ARIA.Live
+  def init(%{assigns: assigns}), do: assigns[:init].()
+
+  @impl ARIA.Live
+  def submit(%{"set" => value}, state), do: Map.put(state, :set, value)
+
+  def submit(%{"later" => value}, state),
+    do: Map.put(state, :set, Promise.then(Promise.resolve(value), &String.upcase/1))
+
+  @impl ARIA.Live
+  def render(state), do: ~HTML|<ul>{{for {key, value} <- list(state), do: item(key, value)}}</ul>|
+
+  defp list(state) when is_map(state) and not is_struct(state), do: Enum.sort(state)
+  defp list(state), do: [all: state]
+
+  defp item(key, %Promise{}), do: ~HTML|<li id="{{key}}">wait</li>|
+  defp item(key, value), do: ~HTML|<li id="{{key}}">{{value}}</li>|
+
+  @impl ARIA.Live
+  def document(_state, page), do: ~HTML|<html lang="en"><body>{{page}}<footer>End</footer></body>|
+end

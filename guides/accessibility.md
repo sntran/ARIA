@@ -108,6 +108,21 @@ def render(%{import: :runs} = state) do
 end
 ```
 
+**Slow data.** A promise in the state shows the page at once: see "Slow data" in `ARIA.Live`. Tell
+in the place of the data that it comes, and tell in a live region that it came. A region with
+the size of the data keeps the other parts of the page at their positions:
+
+```elixir
+defp reviews(%Promise{}), do: ~HTML|<p role="status">The reviews come soon.</p>|
+
+defp reviews(reviews) do
+  ~HTML"""
+  <p role="status">{{length(reviews)}} reviews</p>
+  <ul>{{for review <- reviews, do: review(review)}}</ul>
+  """
+end
+```
+
 **A region that is not ready.** The attribute `aria-busy` is for the element that changes, for
 example a table that gets its rows: `<table aria-busy="{{state.loads}}">`. Do not write it on
 the button that starts the change, or around a message: a screen reader can hide the content

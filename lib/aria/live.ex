@@ -143,6 +143,48 @@ defmodule ARIA.Live do
   page of its URL. A fault in the callbacks for the first HTML goes to the request, as in
   a usual handler.
 
+  ## Slow data
+
+  A `Web.Promise` in the state becomes its value. The page shows at once, and `c:render/1`
+  runs again with each value:
+
+      def init(%{params: %{"id" => id}}) do
+        %{
+          product: Products.get(id),
+          reviews: id |> Promise.resolve() |> Promise.then(&Reviews.all/1)
+        }
+      end
+
+      defp reviews(%Promise{}), do: ~HTML"<p>The reviews come soon.</p>"
+      defp reviews(reviews), do: ~HTML"<ul>{{for review <- reviews, do: review(review)}}</ul>"
+
+  The promise is the value of a key of the state, or all the state. A promise that is in a
+  different value, for example in a list, stays a promise.
+
+  For the first HTML, each value comes as a `<template for>` at the end of the same response.
+  The response ends after the last value, or after 30 seconds. Thus a browser with no script,
+  and a search engine, get the values too. When the script starts, it opens the stream of
+  events: the HTML then ends, and the other values are events.
+
+  `c:submit/2` and `c:message/2` can also put a promise in the state. The page then operates
+  during long work, and shows its result:
+
+      def submit(%{"report" => year}, state) do
+        %{state | report: year |> Promise.resolve() |> Promise.then(&Reports.make/1)}
+      end
+
+  These rules are the ones of a promise in JavaScript:
+
+    * The function of `Web.Promise.then/3` runs in its own process. But the function of
+      `Web.Promise.try/2` runs at once in the process of the page: the page waits for it.
+    * A rejection with no `Web.Promise.catch/2` is a fault of the page, as an exception in a
+      callback. Use `catch` to show something else in the place of the value:
+
+          reviews: id |> Promise.resolve() |> Promise.then(&Reviews.all/1) |> Promise.catch(fn _ -> [] end)
+
+  The page has its promises: when the user closes the page, their work stops. Do work that
+  must not stop, such as a payment, in a different process.
+
   ## Security
 
     * `~HTML` escapes each value: see `ARIA.Template`.
@@ -167,8 +209,9 @@ defmodule ARIA.Live do
 
   @path Path.join([__DIR__, "..", "..", "priv", "static", "live.js"])
   @external_resource @path
-  # The browser gets the script with no comments.
-  @script Regex.replace(~r/^ *\/\/.*\n/m, File.read!(@path), "")
+  # The browser gets the script with no comments. A function keeps its names out of the page.
+  @script ~s|(() => {\n"use strict";\n| <>
+            Regex.replace(~r/^ *\/\/.*\n/m, File.read!(@path), "") <> "})();\n"
   @script_url "?aria-script=" <> Base.encode16(:crypto.hash(:sha256, @script), case: :lower)
 
   @typedoc "The state of a page: any term."
@@ -380,18 +423,23 @@ defmodule ARIA.Live do
 
   # The first HTML of a page, or the answer to a form with no script.
   defp first(module, context, fields) do
+    headers = %{
+      "content-type" => "text/html; charset=utf-8",
+      "cache-control" => "no-store",
+      "vary" => "accept, aria-live"
+    }
+
     case Page.html(module, context, fields) do
       :redirect ->
         Response.new("", status: 303, headers: %{"location" => location(context.url)})
 
       {:html, html} ->
-        Response.new(html,
-          headers: %{
-            "content-type" => "text/html; charset=utf-8",
-            "cache-control" => "no-store",
-            "vary" => "accept, aria-live"
-          }
-        )
+        Response.new(html, headers: headers)
+
+      {:html, html, stream} ->
+        zstd = zstd?(context.request)
+        headers = if zstd, do: Map.put(headers, "content-encoding", "zstd"), else: headers
+        Response.new(Page.html_stream(stream, html, zstd), headers: headers)
     end
   end
 
@@ -416,13 +464,25 @@ defmodule ARIA.Live do
 
   @doc false
   # The HTML of a document and its page. `id` is the name and the version of the page.
-  def html(document, page, id) do
+  # `script` is the tag of the script, or nothing.
+  def html(document, page, id, script) do
     Changes.document_html(document, [
       ~s(<aria-live page="#{id}">),
       Changes.html(page),
-      ~s(</aria-live><script type="module" src="#{@script_url}"></script>)
+      "</aria-live>",
+      script
     ])
   end
+
+  @doc false
+  # The script starts after the end of the HTML. When values come later at the end, it starts
+  # at once: WebKit does not start a script with the attribute `async` before the end.
+  def script_tag(:end), do: ~s(<script defer src="#{@script_url}"></script>)
+  def script_tag(:now), do: ~s(<script src="#{@script_url}"></script>)
+
+  @doc false
+  # The name and the version of the page after the part of the HTML in front of it.
+  def mark(id), do: ~s(<aria-live page="#{id}"></aria-live>)
 
   # The URL has the hash of the script. A page of an old version gets the new script one time.
   defp script(url) do

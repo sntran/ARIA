@@ -222,8 +222,10 @@ defmodule ARIA.LiveTest do
     assert Headers.get(headers, "vary") =~ "accept, aria-live"
     [page, _hash, document, _all] = html |> id() |> version() |> String.split(".")
 
-    # The name of the page, and a page of a server that stopped.
-    for name <- [name(id(html)), "none"] do
+    # The name of a page that lost its stream, and a page of a server that stopped.
+    %{headers: %{"aria-live" => name}} = open(url <> "/products", :a, id(html))
+
+    for name <- [name, "none"] do
       open(url <> "/products", name, "#{name}/#{page}.1.#{document}.1")
       assert_receive {^name, "change", ~s(<template for="document.1">) <> places}
       assert places =~ ~s(<template for="2">) and places =~ change("3", "")
@@ -827,10 +829,11 @@ defmodule ARIA.LiveTest do
     lines = "priv/static/live.js" |> File.read!() |> String.split("\n")
     file = lines |> Enum.reject(&(&1 =~ ~r{^ *//})) |> Enum.join("\n")
     refute file =~ "// "
+    file = ~s[(() => {\n"use strict";\n#{file}})();\n]
 
     for path <- ["/products", "/text"] do
       assert {200, html, _headers} = request(url <> path <> "?q=tea")
-      assert [[_all, query]] = Regex.scan(~r/<script type="module" src="(.*?)">/, html)
+      assert [[_all, query]] = Regex.scan(~r/<script defer src="(.*?)">/, html)
       assert {200, ^file, headers} = request(url <> path <> query)
       assert Headers.get(headers, "content-type") == "text/javascript"
       assert Headers.get(headers, "cache-control") == "public, max-age=31536000, immutable"

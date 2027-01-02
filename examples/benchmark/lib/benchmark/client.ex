@@ -221,7 +221,7 @@ defmodule Benchmark.Client do
     path =
       if library == :aria do
         {200, _headers, html} = get(page, "/aria/counter", navigation())
-        [_, path] = Regex.run(~r/<script type="module" src="(.*?)">/, html)
+        [_, path] = Regex.run(~r/<script defer src="(.*?)">/, html)
         "/aria/counter" <> path
       else
         "/live_view.js"

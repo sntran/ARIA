@@ -105,6 +105,8 @@ defmodule ARIA.Test.Browser.WebDriver do
     ready(url)
     [browser | _] = Path.wildcard("/usr/lib/*/webkit*gtk-*/MiniBrowser")
     options = %{"webkitgtk:browserOptions" => %{binary: browser, args: ["--automation"]}}
+    # The tests wait for the page: a page with values that come later can load for a long time.
+    options = Map.put(options, :pageLoadStrategy, "none")
     capabilities = %{capabilities: %{alwaysMatch: options}}
     {:ok, %{"sessionId" => id}} = command(url, "POST", "/session", capabilities)
     url = "#{url}/session/#{id}"

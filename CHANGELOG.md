@@ -15,6 +15,8 @@ The first version:
 - A change keeps the focus: it goes to the new element with the same `id`, or to its nearest
   parent with an `id`.
 - One process for a page: `init/1` runs one time for a page that the user opens.
+- A promise in the state becomes its value. The browser shows the page at once, and the slow
+  data comes at the end of the same HTML, or as an event.
 - `{:reset, state}` from `submit/2` resets the form in the browser: a form for a new item is
   empty after its work.
 - The browser connects again by itself after a lost connection. The process waits 15 seconds
@@ -24,6 +26,7 @@ The first version:
 - When the answer to a form or to a search needs more than 1 second, the script tells it to the
   browser with the Navigation API. The browser can then show that the page loads, as for a link.
 - The process of a page stops at once when the user closes the page.
+- A page that stops again and again gets a longer delay before each new connection.
 - A page that did no work for 5 seconds uses less memory. The parts of a long list are
   compressed while the page waits.
 - In a list, a change makes only the text of the items with different values. A click in a

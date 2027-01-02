@@ -21,18 +21,23 @@ defmodule ARIA.Test.Browser do
 
   # This comes before the script of the page. It tells when the page has its stream.
   @before """
-  window.test = { connections: 0, connected: false, errors: [] };
+  window.test = { connections: 0, connected: false, errors: [], delays: [], closed: 0 };
   addEventListener("error", (event) => test.errors.push(event.message));
   addEventListener("unhandledrejection", (event) => test.errors.push(String(event.reason)));
   addEventListener("pagehide", () => test.connected = false);
   window.EventSource = class extends EventSource {
     constructor(...options) {
       super(...options);
+      if (test.closed) test.delays.push(performance.now() - test.closed);
+      test.closed = 0;
       this.addEventListener("page", () => setTimeout(() => {
         test.connected = true;
         test.connections++;
       }));
-      this.addEventListener("error", () => test.connected = false);
+      this.addEventListener("error", () => {
+        test.connected = false;
+        if (this.readyState === EventSource.CLOSED) test.closed = performance.now();
+      });
     }
   };
   """
@@ -49,30 +54,40 @@ defmodule ARIA.Test.Browser do
 
   @doc """
   A plug in front of the pages. The option `:without` is a list of the parts that the browser
-  does not have for these pages, for example `"window.navigation"`.
+  does not have for these pages, for example `"window.navigation"`. The option `:script` is a
+  function that the plug calls before it sends the script. With the result `:none`, the page
+  gets no script.
   """
   def front(plug, options \\ []) do
     parts = for part <- options[:without] || [], do: "delete #{part};\n"
     before = IO.iodata_to_binary([@before | parts])
+    script = options[:script] || fn -> :ok end
 
-    fn conn, _options ->
-      conn
-      |> Plug.Conn.register_before_send(fn
-        %{query_string: "aria-script=" <> _} = conn ->
-          %{conn | resp_body: [before, conn.resp_body]}
+    fn
+      %{query_string: "aria-script=" <> _hash} = conn, _options ->
+        script = script.()
+        body = &if(script == :none, do: "", else: [before, &1])
 
-        conn ->
-          conn
-      end)
-      |> plug.call(plug.init([]))
+        conn
+        |> Plug.Conn.register_before_send(&%{&1 | resp_body: body.(&1.resp_body)})
+        |> plug.call(plug.init([]))
+
+      conn, _options ->
+        plug.call(conn, plug.init([]))
     end
   end
 
   @doc "Opens a URL in a new tab, and waits for its stream. The tab closes after the test."
   def open(url) do
+    page = load(url)
+    connected(page)
+    page
+  end
+
+  @doc "Opens a URL in a new tab. Does not wait for the stream."
+  def load(url) do
     page = %__MODULE__{driver: driver(), session: __MODULE__, tab: driver().open(__MODULE__, url)}
     ExUnit.Callbacks.on_exit(fn -> page.driver.close(page.session, page.tab) end)
-    connected(page)
     page
   end
 

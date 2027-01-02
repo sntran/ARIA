@@ -56,12 +56,11 @@ defmodule ARIA.Browser.ConnectionTest do
 
   test "a change that the network lost comes again", context do
     %{page: page, network: network, process: process} = context
-    Network.lose(network, true)
+    Network.lose(network, "")
     add()
     # The process sent the change, and waits for the next one.
     until(fn -> :sys.get_state(process).pull != nil end)
-    Network.cut(network)
-    Network.lose(network, false)
+    Network.lose(network, nil)
     shows(page, "a 10", 15_000)
     same(page, process)
   end

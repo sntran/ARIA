@@ -1,18 +1,41 @@
 // The script of `ARIA.Live`. The server sends each change of the page as a server-sent
 // event, with a `<template for>` for each place. The page sends each form, command, and
-// link as a request. The specification is `tla/LivePage.tla`.
+// link as a request. The specifications are `tla/LivePage.tla` and `tla/FirstPage.tla`.
 
-const live = document.querySelector("aria-live");
 // The name of the page on the server, and the version that the browser shows: `name/version`.
-let id = live.getAttribute("page"), url = new URL(location);
-let stream, page, opened, connected = false, delay = 0, visited;
-let changes = Promise.resolve(), requests = Promise.resolve(), waiting = 0, typed;
+let id = last(), url = new URL(location);
+let stream, page, opened, connected = false, delay = 0, visited, complete;
+let requests = Promise.resolve(), waiting = 0, typed;
+// A change waits for all the HTML.
+let changes = parsed().then(late).catch(reportError);
 
 const name = () => id.split("/")[0];
+const version = (id) => id.split("/")[1];
 // The third part of a version is the document around the page, with no places.
 const frame = (version) => version.split(".")[2];
 
-live.style.display = "contents";
+document.querySelector("aria-live").style.display = "contents";
+
+// The HTML can have values that come later at its end. After each one, an empty element has
+// the `id` of the page.
+function last() {
+  return [...document.querySelectorAll("aria-live")].at(-1).getAttribute("page");
+}
+
+// The browser has all the HTML. The server ends it when the stream of events connects. But in
+// Chrome, the document of a lost connection loads with no end: then a time ends it.
+function parsed() {
+  return new Promise((resolve) => {
+    if (document.readyState !== "loading") resolve();
+    document.addEventListener("readystatechange", resolve);
+    complete = () => setTimeout(resolve, 5_000);
+  });
+}
+
+// The templates of a browser that does not have `<template for>`.
+function late() {
+  for (const template of document.querySelectorAll("body > template[for]")) replace(template);
+}
 
 // A stream of events for the current URL. Each event has the new `id`, and the first one has
 // the version of the page on the server.
@@ -21,6 +44,7 @@ function connect() {
   wait();
   const source = stream = new EventSource(address(`aria-page=${id}`));
   const first = delay === 0 && !connected;
+  let since = Infinity;
   // WebKit can start a closed stream again, for a page that comes back from its memory.
   const on = (type, step) => source.addEventListener(type, (event) => {
     source === stream ? step(event) : source.close();
@@ -28,9 +52,15 @@ function connect() {
   on("page", ({ data, lastEventId }) => {
     // The server has a new version of the application.
     if (!first && frame(data) !== frame(id)) return location.reload();
+    if (complete) {
+      complete();
+      complete = undefined;
+      // The network lost a part of the HTML.
+      change(() => version(last()) === version(lastEventId) || location.reload());
+    }
     id = lastEventId;
     connected = true;
-    delay = 0;
+    since = performance.now();
     open(true);
   });
   on("url", ({ data }) => change(() => visited?.(data)));
@@ -49,6 +79,8 @@ function connect() {
   on("error", () => {
     wait();
     if (source.readyState !== EventSource.CLOSED) return;
+    // A page that stops again and again gets a longer delay.
+    if (performance.now() - since > 5_000) delay = 0;
     if (delay > 0) open(connected = false);
     setTimeout(connect, delay);
     delay = Math.min(delay * 2 + 250, 10_000);

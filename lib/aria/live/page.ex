@@ -10,11 +10,16 @@ defmodule ARIA.Live.Page do
   #
   # The process sends a change only when the stream asks for it. A browser that reads
   # slowly gets one change for many events, and no queue grows.
+  #
+  # A promise in the state becomes its value. While the state of the first HTML has one, the
+  # response of the HTML stays open, and is the stream of the page: each change goes to its
+  # end. The stream of events takes its place. The specification is `tla/FirstPage.tla`.
   use GenServer
 
   alias ARIA.Live
   alias ARIA.Live.Changes
   alias Web.BroadcastChannel
+  alias Web.Promise
   alias Web.ReadableStream
   alias Web.ReadableStreamDefaultController
   alias Web.Response
@@ -24,7 +29,8 @@ defmodule ARIA.Live.Page do
   # connection is in use. The HTML Standard recommends one each 15 seconds.
   @ping 15_000
 
-  # The time that a request waits for the work of the process.
+  # The time that a request waits for the work of the process, and that the first HTML waits
+  # for its promises.
   @timeout 30_000
 
   # The time that a process with no stream waits for its browser.
@@ -46,13 +52,38 @@ defmodule ARIA.Live.Page do
   @doc """
   The first HTML of a page. `fields` are the ones of a form with no script, or `nil`. The
   result is `{:html, html}`, or `:redirect` when the URL gives the state after the form.
+
+  `{:html, html, stream}` is the HTML of a state with a promise. `html_stream/2` gives its
+  body, with the values that come later.
   """
   def html(module, context, fields) do
     keep =
-      context.request.method != "HEAD" and
-        length(:pg.get_local_members(__MODULE__, :waiting)) < @max_waiting
+      cond do
+        context.request.method == "HEAD" -> :no
+        length(:pg.get_local_members(__MODULE__, :waiting)) < @max_waiting -> :yes
+        true -> :all
+      end
 
-    start(module, context, {:html, fields, keep})
+    start(module, context, {:html, self(), fields, keep})
+  end
+
+  @doc "The body of the first HTML, with the values that come later at its end."
+  def html_stream({_page, _ref} = opened, html, zstd) do
+    {html, last} = split(html)
+    body(opened, html, last, zstd)
+  end
+
+  # The script and the late values go in front of the end tag of the body.
+  defp split(html) do
+    case :binary.matches(html, ["</body>", "</BODY>"]) do
+      [] ->
+        {html <> Live.script_tag(:now), ""}
+
+      matches ->
+        {at, _size} = List.last(matches)
+        <<html::binary-size(^at), last::binary>> = html
+        {html <> Live.script_tag(:now), last}
+    end
   end
 
   @doc """
@@ -81,22 +112,33 @@ defmodule ARIA.Live.Page do
   defp name(id), do: id |> String.split("/") |> List.first()
   defp version(id), do: id |> String.split("/") |> List.last()
 
+  defp stream(opened, zstd) do
+    headers = %{"content-type" => "text/event-stream", "cache-control" => "no-store"}
+    headers = if zstd, do: Map.put(headers, "content-encoding", "zstd"), else: headers
+    Response.new(body(opened, "", "", zstd), headers: headers)
+  end
+
   # The stream asks for a text, and waits for it. Thus each end of the process, also with no
   # time for a last step, ends the stream.
-  defp stream({page, stream}, zstd) do
+  defp body({page, stream}, first, last, zstd) do
+    send = &ReadableStreamDefaultController.enqueue(&1, encode({"", &2, ""}, zstd))
+
     source = %{
+      start: fn controller -> if first != "", do: send.(controller, first) end,
       pull: fn controller ->
         case pull(page, stream) do
-          :end -> ReadableStreamDefaultController.close(controller)
-          event -> ReadableStreamDefaultController.enqueue(controller, encode(event, zstd))
+          :end ->
+            if last != "", do: send.(controller, last)
+            ReadableStreamDefaultController.close(controller)
+
+          event ->
+            ReadableStreamDefaultController.enqueue(controller, encode(event, zstd))
         end
       end,
       cancel: fn _reason -> GenServer.cast(page, {:end, stream}) end
     }
 
-    headers = %{"content-type" => "text/event-stream", "cache-control" => "no-store"}
-    headers = if zstd, do: Map.put(headers, "content-encoding", "zstd"), else: headers
-    Response.new(ReadableStream.new(source, high_water_mark: 0), headers: headers)
+    ReadableStream.new(source, high_water_mark: 0)
   end
 
   # The browser shows an event when it has its last byte, thus each event has its own frames
@@ -208,8 +250,12 @@ defmodule ARIA.Live.Page do
        base: "",
        version: nil,
        channels: %{},
-       # The stream: the monitor of its request, and the call that waits for a text.
+       # The promises in the state.
+       promises: [],
+       # The stream: the monitor of its request, and the call that waits for a text. It is
+       # the end of the first HTML, or the stream of events.
        stream: nil,
+       html: false,
        pull: nil,
        # With a stream, the time of the next ping. With none, the end of the process.
        timer: nil,
@@ -225,38 +271,56 @@ defmodule ARIA.Live.Page do
     {{self(), page.stream}, page}
   end
 
-  defp first({:html, nil, keep}, _context, page), do: first_html(page, keep)
+  defp first({:html, owner, nil, keep}, _context, page), do: first_html(page, owner, keep)
 
-  defp first({:html, fields, keep}, context, page) do
+  defp first({:html, owner, fields, keep}, context, page) do
     {_status, state} = submit(page.module, fields, page.state)
     page = %{page | state: state}
 
-    # The URL gives this state again: after a redirect, a reload does not send the form.
-    if page.state == page.module.init(context),
+    # The URL gives this state again: after a redirect, a reload does not send the form. Two
+    # promises are the same here: the redirect gets its values.
+    if no_promises(page.state) == no_promises(page.module.init(context)),
       do: {:redirect, nil},
-      else: first_html(page, keep)
+      else: first_html(page, owner, keep)
   end
 
-  defp first_html(page, false) do
+  defp first_html(page, _owner, :no) do
     {html, _page} = make_html(page)
     {{:html, html}, nil}
   end
 
-  defp first_html(page, true) do
+  # No process can wait for the browser: the HTML gets all the values.
+  defp first_html(page, owner, :all) do
+    state = Enum.reduce(promises(page.state), page.state, &put_value(&2, &1, Web.await(&1)))
+    first_html(%{page | state: state}, owner, :no)
+  end
+
+  defp first_html(page, owner, :yes) do
     :ok = :pg.join(__MODULE__, :waiting, self())
     {html, page} = page |> join() |> put_name() |> make_html()
-    {{:html, html}, start_timer(%{page | waiting: true}, @wait)}
+    page = %{page | waiting: true}
+
+    if page.promises == [] do
+      {{:html, html}, start_timer(page, @wait)}
+    else
+      page = %{page | stream: Process.monitor(owner), html: true, opened: true}
+      {{:html, html, {self(), page.stream}}, start_timer(page, @timeout)}
+    end
   end
 
   defp make_html(page) do
     document = Live.document(page.module, page.state)
     base = Live.page(page.module, page.state)
     page = %{page | document: document, base: base, version: Changes.version(base, document)}
-    {Live.html(document, base, id(page)), page}
+    script = if page.promises == [], do: Live.script_tag(:end), else: ""
+    {Live.html(document, base, id(page), script), page}
   end
 
   @impl GenServer
   def handle_call({:connect, owner, version}, _from, page) do
+    # The first version of the browser can be one from before a part of the HTML that is on its
+    # way. The script waits for that part.
+    version = if page.waiting, do: page.version, else: version
     page = page |> end_stream() |> put_new_name() |> connect(owner, version)
     {:reply, {self(), page.stream}, page}
   end
@@ -306,6 +370,16 @@ defmodule ARIA.Live.Page do
     end
   end
 
+  # A promise of a state before this one does nothing.
+  def handle_cast({:ended, promise, outcome}, page) do
+    if promise in page.promises do
+      state = put_value(page.state, promise, value(promise, outcome))
+      {:noreply, send_change(join(%{page | state: state, changed: true}))}
+    else
+      {:noreply, page}
+    end
+  end
+
   # The request of the stream went away.
   @impl GenServer
   def handle_info({:DOWN, stream, :process, _owner, _reason}, %{stream: stream} = page),
@@ -313,6 +387,10 @@ defmodule ARIA.Live.Page do
 
   def handle_info({:timeout, timer, _page}, %{timer: timer, stream: nil} = page),
     do: {:stop, :normal, page}
+
+  # The values of the first HTML need too much time: they come with the stream of events.
+  def handle_info({:timeout, timer, _page}, %{timer: timer, html: true} = page),
+    do: {:noreply, page |> end_stream() |> start_timer(@wait)}
 
   def handle_info({:timeout, timer, _page}, %{timer: timer} = page) do
     page = if page.pull, do: reply(page, {": ping\n\n", "", ""}), else: page
@@ -355,7 +433,7 @@ defmodule ARIA.Live.Page do
   defp end_stream(page) do
     Process.demonitor(page.stream)
     page = if page.pull, do: reply(page, :end), else: page
-    %{page | stream: nil}
+    %{page | stream: nil, html: false}
   end
 
   defp start_timer(page, time), do: %{page | timer: :erlang.start_timer(time, self(), :page)}
@@ -373,8 +451,10 @@ defmodule ARIA.Live.Page do
   end
 
   # Joins the channels of the state, and leaves the others. The next step reads the data:
-  # no message between the two is lost.
+  # no message between the two is lost. Waits for the new promises of the state.
   defp join(page) do
+    promises = promises(page.state)
+    for promise <- promises, promise not in page.promises, do: follow(promise)
     names = if function_exported?(page.module, :channels, 1), do: page.module.channels(page.state)
     {stay, leave} = Map.split(page.channels, names || [])
     for {_name, %{channel: channel}} <- leave, do: BroadcastChannel.close(channel)
@@ -388,10 +468,43 @@ defmodule ARIA.Live.Page do
         {name, %{channel: channel, id: id}}
       end
 
-    %{page | channels: channels}
+    %{page | channels: channels, promises: promises}
   end
 
+  defp follow(promise) do
+    process = self()
+    tell = fn outcome -> &GenServer.cast(process, {:ended, promise, {outcome, &1}}) end
+    Promise.then(promise, tell.(:fulfilled), tell.(:rejected))
+  end
+
+  # A rejection with no `catch` is a fault of the page. The exit has the place of the fault.
+  defp value(_promise, {:fulfilled, value}), do: value
+  defp value(promise, {:rejected, _reason}), do: Web.await(promise)
+
+  defp promises(%Promise{} = promise), do: [promise]
+
+  defp promises(%{} = state),
+    do: for({_key, %Promise{} = promise} <- Map.to_list(state), do: promise)
+
+  defp promises(_state), do: []
+
+  defp no_promises(state), do: Enum.reduce(promises(state), state, &put_value(&2, &1, Promise))
+
+  defp put_value(promise, promise, value), do: value
+
+  defp put_value(state, promise, value),
+    do: Map.merge(state, for({key, ^promise} <- Map.to_list(state), into: %{}, do: {key, value}))
+
   defp send_change(%{pull: nil} = page), do: page
+
+  # The HTML ends after its last value. Each part has the version of the page after it.
+  defp send_change(%{html: true} = page) do
+    case change(page) do
+      {_current, "", %{promises: []} = page} -> page |> end_stream() |> start_timer(@wait)
+      {_current, "", page} -> page
+      {_current, html, page} -> reply(page, {"", [html, Live.mark(id(page))], ""})
+    end
+  end
 
   defp send_change(page) do
     shown = id(page)

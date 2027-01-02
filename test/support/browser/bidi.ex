@@ -19,7 +19,7 @@ defmodule ARIA.Test.Browser.BiDi do
 
   def open(session, url) do
     %{"context" => tab} = call!(session, "browsingContext.create", %{type: "tab"})
-    call!(session, "browsingContext.navigate", %{context: tab, url: url, wait: "complete"})
+    call!(session, "browsingContext.navigate", %{context: tab, url: url, wait: "none"})
     tab
   end
 

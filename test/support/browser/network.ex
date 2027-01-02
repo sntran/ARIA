@@ -18,8 +18,11 @@ defmodule ARIA.Test.Network do
   @doc "Accepts connections again."
   def up(network), do: GenServer.call(network, :up)
 
-  @doc "With `true`, the bytes of the server do not come to the browser."
-  def lose(network, lose?), do: GenServer.call(network, {:lose, lose?})
+  @doc """
+  The bytes of the server do not come to the browser, for the connections whose last request
+  starts with this text. With `nil`, each connection that lost bytes closes.
+  """
+  def lose(network, request), do: GenServer.call(network, {:lose, request})
 
   @impl GenServer
   def init(server) do
@@ -28,8 +31,10 @@ defmodule ARIA.Test.Network do
       port: 0,
       listener: nil,
       peers: %{},
-      browsers: MapSet.new(),
-      lose?: false
+      # The last request of each connection of the browser.
+      browsers: %{},
+      lose: nil,
+      lost: MapSet.new()
     }
 
     {:ok, listen(state)}
@@ -39,7 +44,13 @@ defmodule ARIA.Test.Network do
   def handle_call(:port, _from, state), do: {:reply, state.port, state}
   def handle_call(:cut, _from, state), do: {:reply, :ok, close(state)}
   def handle_call(:up, _from, state), do: {:reply, :ok, listen(state)}
-  def handle_call({:lose, lose?}, _from, state), do: {:reply, :ok, %{state | lose?: lose?}}
+
+  def handle_call({:lose, nil}, _from, state) do
+    state = Enum.reduce(state.lost, state, &close(&2, &1))
+    {:reply, :ok, %{state | lose: nil, lost: MapSet.new()}}
+  end
+
+  def handle_call({:lose, request}, _from, state), do: {:reply, :ok, %{state | lose: request}}
 
   def handle_call(:down, _from, state) do
     :ok = :gen_tcp.close(state.listener)
@@ -51,14 +62,24 @@ defmodule ARIA.Test.Network do
     {:ok, server} = :gen_tcp.connect(~c"127.0.0.1", state.server, [:binary, nodelay: true])
     :ok = :inet.setopts(browser, active: true)
     peers = Map.merge(state.peers, %{browser => server, server => browser})
-    {:noreply, %{state | peers: peers, browsers: MapSet.put(state.browsers, browser)}}
+    {:noreply, %{state | peers: peers, browsers: Map.put(state.browsers, browser, "")}}
+  end
+
+  def handle_info({:tcp, from, bytes}, %{browsers: browsers} = state)
+      when is_map_key(browsers, from) do
+    :gen_tcp.send(state.peers[from], bytes)
+    {:noreply, %{state | browsers: %{browsers | from => bytes}}}
   end
 
   def handle_info({:tcp, from, bytes}, state) do
     to = state.peers[from]
-    lost? = state.lose? and to in state.browsers
-    if to && not lost?, do: :gen_tcp.send(to, bytes)
-    {:noreply, state}
+
+    if state.lose && String.starts_with?(state.browsers[to] || "", state.lose) do
+      {:noreply, %{state | lost: MapSet.put(state.lost, to)}}
+    else
+      if to, do: :gen_tcp.send(to, bytes)
+      {:noreply, state}
+    end
   end
 
   def handle_info({_closed_or_error, from}, state), do: {:noreply, close(state, from)}
@@ -67,12 +88,12 @@ defmodule ARIA.Test.Network do
   defp close(state, from) do
     {to, peers} = Map.pop(state.peers, from)
     for socket <- [from, to], socket, do: :gen_tcp.close(socket)
-    %{state | peers: Map.delete(peers, to)}
+    %{state | peers: Map.delete(peers, to), browsers: Map.drop(state.browsers, [from, to])}
   end
 
   defp close(state) do
     for {socket, _peer} <- state.peers, do: :gen_tcp.close(socket)
-    %{state | peers: %{}, browsers: MapSet.new()}
+    %{state | peers: %{}, browsers: %{}}
   end
 
   defp listen(state) do
