@@ -275,6 +275,8 @@ defmodule ARIA.TestTest do
             {~s(<input aria-label="A" disabled>), "b", "is disabled"},
             {~s(<input aria-label="A" readonly>), "b", "cannot change"},
             {~s(<input aria-label="A" maxlength="2">), "abc", "only 2 characters"},
+            {~s(<input aria-label="A" type="file" multiple>), [File.new([], "a"), "b"],
+             "takes a Web.File"},
             {~s(<input aria-label="A" type="number">), "b", "only a number"},
             {~s(<input aria-label="A" type="radio">), true, "use click/3"},
             {~s(<input aria-label="A" type="checkbox">), "b", "true or false"},
@@ -288,6 +290,8 @@ defmodule ARIA.TestTest do
           ],
           do: assert(failure(fn -> fill(static(html), "A", value) end) =~ text)
 
+      page = static(~s(<input aria-label="A" maxlength="2">))
+      assert page |> fill("A", "ab") |> value("A") == "ab"
       page = static(~s(<input type="number" aria-label="A" value="1">))
       assert page |> fill("A", "") |> value("A") == ""
     end
@@ -505,7 +509,9 @@ defmodule ARIA.TestTest do
       assert title(static("")) == "Static"
 
       assert title(
-               open({Static, &Plug.Conn.send_resp(&1, 200, "<svg><title>A</title></svg>")}, "/",
+               open(
+                 {Static, &Plug.Conn.send_resp(&1, 200, "<p><svg><title>A</title></svg></p>")},
+                 "/",
                  check: false
                )
              ) == ""
@@ -534,11 +540,14 @@ defmodule ARIA.TestTest do
     end
 
     test "that is not there, or that is there two times, has a clear text" do
-      page = static(@html)
+      long = String.duplicate("long ", 13)
+      page = static(@html <> ~s(<button aria-label="Long">#{long}</button>))
       text = failure(fn -> find(page, "button", "Send") end)
       assert text =~ ~s(The page / (status 200\) has no button "Send". It has:)
-      assert text =~ ~s(textbox "Name" with the text "a") or text =~ ~s(textbox "Name")
-      assert text =~ ~s(button "Delete sugar" with the text "x")
+      assert text =~ ~s(  textbox "Name"\n)
+      assert text =~ ~s(  button "Delete sugar" with the text "x"\n)
+      assert text =~ ~s(  button "Save"\n)
+      assert text =~ ~s(  button "Long"\n)
       assert failure(fn -> click(page, "button", "Save") end) =~ "has 2 elements for a button"
       wait = [text: "No", timeout: 0]
 
@@ -665,6 +674,11 @@ defmodule ARIA.TestTest do
       ref = :sys.get_state(page.tab).stream
       send(page.tab, {ref, :chunk, ": ping\n\n"})
       assert text(page, "heading") == "all 1"
+
+      # A different change is not the end of the time.
+      Process.send_after(page.tab, {ref, :chunk, ": ping\n\n"}, 20)
+      wait = fn -> assert_has(page, "heading", "all 2", timeout: 100) end
+      assert failure(wait) =~ ~s(heading "all 1")
     end
   end
 
