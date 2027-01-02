@@ -53,5 +53,27 @@ the requests.
   that the test fails.
 - A test must not depend on time. Use a monitor, `:sys.get_state/1`, or
   `ARIA.Test.Poll.until/2`, and not a sleep.
-- `ARIA.Test.Patch` is the reference for the steps of the browser. After a change of
-  `priv/static/live.js`, open the example in Chromium, Firefox, and WebKit.
+- `ARIA.Test.Patch` is the reference for the steps of the browser.
+
+### Tests in a browser
+
+The tests in `test/browser` and `examples/board/test/browser_test.exs` use a true browser.
+The client `ARIA.Test.Browser` is in Elixir, with the standards
+[WebDriver BiDi](https://w3c.github.io/webdriver-bidi/) and
+[WebDriver](https://w3c.github.io/webdriver/). CI runs them in three browsers:
+
+```shell
+BROWSER=chrome mix test --only browser
+```
+
+| `BROWSER` | The programs |
+| --- | --- |
+| `chrome` | Chrome, and `chromedriver` of the same version or of a near one |
+| `firefox` | Firefox |
+| `webkit` | `WebKitWebDriver` and `MiniBrowser` of WebKitGTK, and `Xvfb` for a computer with no display |
+
+- Find a control by its role and its name, as a screen reader does:
+  `click(page, {"button", "Add"})`.
+- Wait for a result with `soon(page, expression)`, and for the stream with `connected(page)`.
+- A change of `priv/static/live.js` needs a test here. Use the option `:without` to remove a
+  part of the browser, such as `"window.navigation"`.

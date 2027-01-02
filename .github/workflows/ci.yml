@@ -92,6 +92,72 @@ jobs:
           mix test --warnings-as-errors
           MIX_ENV=test mix assets.build
 
+  # The script in true browsers. The client is in Elixir, with WebDriver BiDi: there is no
+  # Node.js. The runner has Chrome, its driver, and Firefox.
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [chrome, firefox, webkit]
+
+    env:
+      BEAM_COM_TAG: v0.1.0-rc.8
+      BEAM_COM_SHA256: 6f0898976b4c51b0e7d4079bc421072c82e3c8c6d0334eb7becc17a1787dbc72
+      BROWSER: ${{ matrix.browser }}
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+
+      - name: Install WebKitGTK
+        if: matrix.browser == 'webkit'
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends webkit2gtk-driver xvfb
+
+      # The file is an APE file. `--assimilate` changes it into an ELF file of the runner:
+      # the kernel then starts it with no APE loader, and each link keeps its name.
+      - name: Setup BEAM.com
+        run: |
+          dir="$RUNNER_TEMP/beam.com"
+          mkdir -p "$dir/bin"
+          curl -fsSL --retry 5 -o "$dir/beam.com" \
+            "https://github.com/sntran/BEAM.com/releases/download/$BEAM_COM_TAG/beam.com"
+          echo "$BEAM_COM_SHA256  $dir/beam.com" | sha256sum --check --strict
+          sh "$dir/beam.com" --assimilate
+          chmod +x "$dir/beam.com"
+          for name in elixir erl iex mix epmd; do ln -s ../beam.com "$dir/bin/$name"; done
+          echo "$dir/bin" >> "$GITHUB_PATH"
+
+      - name: Install Hex and rebar3
+        run: |
+          mix local.hex --force
+          mix local.rebar --force
+          elixir --version
+
+      - name: Cache dependencies
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: deps
+          key: ${{ runner.os }}-${{ env.BEAM_COM_TAG }}-deps-${{ hashFiles('mix.lock') }}
+
+      - name: Install dependencies
+        run: mix deps.get --check-locked
+
+      - name: Test the script
+        run: mix test --only browser
+
+      - name: Test the board
+        working-directory: examples/board
+        run: |
+          mix deps.get --check-locked
+          mix test --only browser
+
   # The example, as one file for Cloudflare Workers. This job deploys nothing.
   worker:
     runs-on: ubuntu-latest
