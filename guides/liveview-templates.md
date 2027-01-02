@@ -77,7 +77,7 @@ nothing, or need a different form:
 | An empty form after `phx-submit`: a new `id`, or a hook | `{:reset, state}` from `c:ARIA.Live.submit/2` |
 | The bar at the top while a form is on its way | The browser shows that the page loads: see [Accessibility](accessibility.md) |
 | `phx-click` | A button of a form with a `name` and a `value`, or `<button command="--name">` |
-| `phx-change` of a search | `<form>` with the method GET: each key changes the URL |
+| `phx-change` of a search, and `phx-debounce` | `<form>` with the method GET: each key changes the URL. While a request is on its way, only the last key waits |
 | `JS.show`, `JS.toggle` | `<details>`, `popover`, or `<button command="show-modal">` |
 | `<.live_component>` | A function component. A live component raises an error |
 | A stream of `stream/3` | `:for` with an `id` for each item |

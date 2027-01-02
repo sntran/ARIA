@@ -34,7 +34,7 @@ change with the computer, but the relation stays.
 
 | Measure | ARIA | LiveView |
 | --- | ---: | ---: |
-| Script of the library | **3.9 KB** | 50.5 KB |
+| Script of the library | **4.0 KB** | 50.5 KB |
 | HTML and script until the page is live | **5.6 KB** | 52.4 KB |
 
 ### 1,000 products

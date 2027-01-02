@@ -19,8 +19,10 @@ The first version:
   empty after its work.
 - The browser connects again by itself after a lost connection. The process waits 15 seconds
   for it, thus the state and the typed text stay.
-- When the answer to a form needs more than 1 second, the script tells it to the browser with
-  the Navigation API. The browser can then show that the page loads, as for a link.
+- A form with the method GET is a live search: each key changes the URL. While a request is on
+  its way, only the last key waits, thus the server does not do the work for each key.
+- When the answer to a form or to a search needs more than 1 second, the script tells it to the
+  browser with the Navigation API. The browser can then show that the page loads, as for a link.
 - The process of a page stops at once when the user closes the page.
 - A page that did no work for 5 seconds uses less memory. The parts of a long list are
   compressed while the page waits.

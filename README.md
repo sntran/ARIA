@@ -126,8 +126,8 @@ came. The process waits 15 seconds for the browser: after a short failure of the
 the state, the typed text, and the clicks of that time stay. When the user closes the page,
 the process stops at once.
 
-When the answer to a form needs more than 1 second, the browser can show that the page loads,
-as for a link. The guide [Accessibility](guides/accessibility.md) tells more about waiting.
+When the answer to a form or to a live search needs more than 1 second, the browser can show
+that the page loads, as for a link. The guide [Accessibility](guides/accessibility.md) tells more about waiting.
 
 An idle page needs little memory: its processes hibernate, and the parts of a long list are
 compressed. The events are compressed too, for a browser that can read Zstandard.
@@ -226,6 +226,7 @@ Phoenix LiveView, and measures the two.
 | The changes | [`<template for>`](https://github.com/WICG/declarative-partial-updates), with a fallback |
 | Server to browser, and the new connection | [Server-sent events](https://html.spec.whatwg.org/multipage/server-sent-events.html), with `Last-Event-ID` |
 | Browser to server | Forms, and [commands](https://html.spec.whatwg.org/multipage/form-elements.html#attr-button-command) |
-| Links | [Navigation API](https://html.spec.whatwg.org/multipage/nav-history-apis.html#navigation-api) |
+| Links, and the sign of a slow request | [Navigation API](https://html.spec.whatwg.org/multipage/nav-history-apis.html#navigation-api) |
+| The URL of a live search | [`history.replaceState()`](https://html.spec.whatwg.org/multipage/nav-history-apis.html#dom-history-replacestate) |
 | Components | [Declarative shadow DOM](https://html.spec.whatwg.org/multipage/scripting.html#attr-template-shadowrootmode) |
 | Channels | [`BroadcastChannel`](https://html.spec.whatwg.org/multipage/web-messaging.html#broadcasting-to-other-browsing-contexts) |
