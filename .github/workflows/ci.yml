@@ -118,7 +118,7 @@ jobs:
         if: matrix.browser == 'webkit'
         run: |
           sudo apt-get update
-          sudo apt-get install --yes --no-install-recommends webkit2gtk-driver xvfb
+          sudo apt-get install --yes --no-install-recommends webkitgtk-webdriver xvfb
 
       # The file is an APE file. `--assimilate` changes it into an ELF file of the runner:
       # the kernel then starts it with no APE loader, and each link keeps its name.
