@@ -189,6 +189,9 @@ selected.
 
 The examples of this library pass the checks of axe.
 
+A test with `ARIA.Test` finds each element by its role and its name. Thus it finds a missing name
+after each change of your code: see the guide [Tests](testing.md).
+
 ## The standards
 
   * [ARIA in HTML](https://www.w3.org/TR/html-aria/) tells the role of each element, and the roles

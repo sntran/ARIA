@@ -7,15 +7,22 @@ defmodule ARIA.HTML do
   # with a shadow root has the nodes of the shadow root, and each `<slot>` has its nodes.
 
   # `at` is a number that no other element has: two elements can have the same content.
-  defstruct [:tag, :line, :at, attributes: [], children: []]
+  # In the document of a test, `default` is the element from before the user changed it, `files`
+  # are the files of the user, and `open` tells if a popover or a modal dialog is open.
+  defstruct [:tag, :line, :at, :default, attributes: [], children: [], files: [], open: false]
 
   @type t :: %__MODULE__{
           tag: String.t(),
           line: pos_integer(),
           at: pos_integer(),
           attributes: [{String.t(), String.t()}],
-          children: [t() | String.t()]
+          children: [tree_node()],
+          default: t() | nil,
+          files: [Web.File.t()],
+          open: boolean()
         }
+
+  @type tree_node() :: t() | String.t() | {:start, String.t()} | {:marker, String.t()} | :end
 
   @empty ~w(area base br col embed hr img input link meta source track wbr)
   @raw ~w(script style iframe noembed noframes xmp)
@@ -77,9 +84,26 @@ defmodule ARIA.HTML do
     "euro" => "€"
   }
 
-  @doc "The nodes of an HTML text."
-  @spec parse(String.t(), pos_integer()) :: [t() | String.t()]
-  def parse(html, line \\ 1), do: html |> parse(line, [{%__MODULE__{}, []}]) |> flatten()
+  @doc """
+  The nodes of an HTML text. `:line` is the number of its first line.
+
+  With `at: number`, the result is the document of a browser: it has the markers of the places
+  as `{:start, name}`, `{:marker, name}`, and `:end`, and the nodes of a shadow root are in
+  their `<template>`. The `at` of each element is higher than the number.
+  """
+  @spec parse(String.t(), line: pos_integer(), at: non_neg_integer()) :: [tree_node()]
+  def parse(html, options \\ []) do
+    root = %__MODULE__{at: options[:at]}
+    nodes = parse(html, options[:line] || 1, [{root, []}])
+    if options[:at], do: nodes, else: flatten(nodes)
+  end
+
+  @doc "Gives an attribute to an element. `nil` removes it."
+  def put(%__MODULE__{attributes: attributes} = element, name, nil),
+    do: %{element | attributes: List.keydelete(attributes, name, 0)}
+
+  def put(%__MODULE__{attributes: attributes} = element, name, value),
+    do: %{element | attributes: List.keystore(attributes, name, 0, {name, value})}
 
   @doc "The value of an attribute, or `nil`."
   def get(%__MODULE__{attributes: attributes}, name) do
@@ -98,8 +122,18 @@ defmodule ARIA.HTML do
 
   defp markup("!--" <> rest, line, stack), do: skip(rest, "-->", line, stack)
 
-  defp markup(<<char, rest::binary>>, line, stack) when char in ~c"!?",
-    do: skip(rest, ">", line, stack)
+  defp markup("!" <> rest, line, stack), do: skip(rest, ">", line, stack)
+
+  defp markup("?" <> rest, line, stack) do
+    marker =
+      case Regex.run(~r/^(start|end|marker)(?: name="([^"]*)")?>/, rest) do
+        [_all, "end"] -> :end
+        [_all, kind, name] -> {String.to_existing_atom(kind), name}
+        nil -> ""
+      end
+
+    skip(rest, ">", line, if(at(stack), do: add(stack, marker), else: stack))
+  end
 
   defp markup("/" <> rest, line, stack) do
     {tag, rest} = word(rest)
@@ -110,7 +144,14 @@ defmodule ARIA.HTML do
        when char in ?a..?z or char in ?A..?Z do
     {tag, rest} = word(html)
     {attributes, closed?, rest, next} = attributes(rest, line, [])
-    element = %__MODULE__{tag: tag, line: line, at: byte_size(html), attributes: attributes}
+
+    element = %__MODULE__{
+      tag: tag,
+      line: line,
+      at: (at(stack) || 0) + byte_size(html),
+      attributes: attributes
+    }
+
     kind = kind(tag, closed?, foreign?(tag, stack))
     stack = end_before(stack, tag)
 
@@ -123,6 +164,11 @@ defmodule ARIA.HTML do
   end
 
   defp markup(rest, line, stack), do: parse(rest, line, add(stack, "<"))
+
+  defp at(stack) do
+    {root, _nodes} = List.last(stack)
+    root.at
+  end
 
   defp kind(_tag, true, true), do: :empty
   defp kind(tag, _closed?, _foreign?) when tag in @empty, do: :empty
@@ -212,8 +258,11 @@ defmodule ARIA.HTML do
     Enum.reverse(nodes)
   end
 
-  # Puts the nodes of an element in the slots of its shadow root.
-  defp flatten(nodes), do: Enum.map(nodes, &flatten_node/1)
+  @doc "Puts the nodes of an element in the slots of its shadow root, and removes the markers."
+  def flatten(nodes) do
+    for node <- nodes, is_binary(node) or is_struct(node), do: flatten_node(node)
+  end
+
   defp flatten_node(text) when is_binary(text), do: text
 
   defp flatten_node(%{children: nodes} = element) do

@@ -223,6 +223,22 @@ config :web, http_cache: :shared
 For a response that your code makes, use `Web.Cache`. The HTML of a page is not for a cache:
 it has the name of the process of this page.
 
+## Test a page
+
+`ARIA.Test` does what a person does. It finds an element by its role and its name, as a screen
+reader tells them, and it needs no browser:
+
+```elixir
+test "a click adds one" do
+  page = open(MyApp.Router, "/counter/41")
+  click(page, "button", "Add one")
+  assert text(page, "status") == "42"
+end
+```
+
+The test also fails for a field with no label, or for a button with no name. The guide
+[Tests](guides/testing.md) tells more.
+
 ## Install
 
 There is no release yet. The library needs Elixir 1.19 and Erlang/OTP 28, or later:

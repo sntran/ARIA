@@ -24,6 +24,15 @@ defmodule ARIA.ReadmeTest do
     [_all, script] = Regex.run(~r/<script defer src="(.*?)">/, conn.resp_body)
     conn = router.call(conn(:get, "/counter/41" <> script), router.init([]))
     assert conn.resp_body =~ "new EventSource("
+
+    # The test of the page in the README, in the guide, and in `ARIA.Test`.
+    texts = [@readme, File.read!("guides/testing.md"), File.read!("lib/aria/test.ex")]
+
+    for text <- texts do
+      [[_all, test] | _rest] = Regex.scan(~r/ *test "a click.*?\n(.*?)\n *end\n/s, text)
+      imports = "import ExUnit.Assertions\nimport ARIA.Test\n"
+      Code.eval_string(imports <> String.replace(test, "MyApp", "ARIA.ReadmeTest.One"))
+    end
   end
 
   test "the pages of all users share the data of a different server" do

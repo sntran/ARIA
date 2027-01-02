@@ -266,17 +266,18 @@ defmodule ARIA.Accessibility do
 
   defp html_role(%{tag: tag}, _page, _around), do: @elements[tag]
 
-  defp input_type(element) do
+  @doc "The type of an `<input>`."
+  def input_type(element) do
     type = String.downcase(get(element, "type") || "text")
     # The browser shows a field for text for the other types.
     if type in @no_role or type == "hidden" or is_map_key(@inputs, type), do: type, else: "text"
   end
 
-  # A field that the user changes.
-  defp field?(%{tag: "input"} = element),
+  @doc "If the user can change the value of an element."
+  def field?(%{tag: "input"} = element),
     do: input_type(element) not in ["hidden", "submit", "reset", "button", "image"]
 
-  defp field?(%{tag: tag}), do: tag in ["select", "textarea"]
+  def field?(%{tag: tag}), do: tag in ["select", "textarea"]
 
   defp named?(element),
     do: Enum.any?(["aria-label", "aria-labelledby", "title"], &(text(get(element, &1)) != ""))
@@ -287,9 +288,9 @@ defmodule ARIA.Accessibility do
 
   defp hides?(%{tag: tag} = element) do
     tag in ["head", "template", "datalist"] or get(element, "aria-hidden") == "true" or
-      get(element, "hidden") not in [nil, @unknown] or
+      Enum.any?(["hidden", "inert"], &(get(element, &1) not in [nil, @unknown])) or
       (tag == "dialog" and get(element, "open") == nil) or
-      (get(element, "popover") != nil and get(element, "popover-open") == nil) or
+      (get(element, "popover") != nil and not element.open) or
       (tag == "input" and input_type(element) == "hidden")
   end
 
@@ -315,13 +316,11 @@ defmodule ARIA.Accessibility do
 
   defp first(sources), do: Enum.find_value(sources, "", &with("" <- &1.(), do: nil))
 
+  defp labelled(page, element), do: id_texts(page, element, "aria-labelledby")
+
   # The texts of different elements.
-  defp labelled(page, element) do
-    element
-    |> get("aria-labelledby")
-    |> words()
-    |> Enum.map_join(" ", &id_text(page, &1))
-    |> text()
+  defp id_texts(page, element, attribute) do
+    element |> get(attribute) |> words() |> Enum.map_join(" ", &id_text(page, &1)) |> text()
   end
 
   defp id_text(%{ids: ids}, id) when is_map_key(ids, id) do
@@ -450,14 +449,25 @@ defmodule ARIA.Accessibility do
 
   defp element_text(element, field), do: [" ", contents(element.children, field), " "]
 
-  defp value(%{tag: "textarea"} = element), do: element.children
+  @doc "The text in a field, as the user sees it."
+  def value(%{tag: "textarea"} = element), do: Enum.join(element.children)
 
-  defp value(%{tag: "select"} = element),
-    do: for(option <- selected(element), do: [content(option), " "])
+  def value(%{tag: "select"} = element),
+    do: element |> selected() |> Enum.map_join(" ", &content/1)
 
-  defp value(element),
-    do:
-      if(input_type(element) in ["checkbox", "radio"], do: "", else: get(element, "value") || "")
+  def value(element) do
+    if input_type(element) in ["checkbox", "radio"],
+      do: "",
+      else: get(element, "value") || ""
+  end
+
+  @doc "The text that tells more about an element than its name: a help, or an error."
+  def description(page, element) do
+    first([
+      fn -> id_texts(page, element, "aria-describedby") end,
+      fn -> text(get(element, "aria-description")) end
+    ])
+  end
 
   @doc "The selected options of a `<select>`."
   def selected(select) do

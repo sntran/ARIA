@@ -22,6 +22,7 @@ defmodule ARIA.MixProject do
           "README.md",
           "guides/accessibility.md",
           "guides/components.md",
+          "guides/testing.md",
           "guides/liveview-templates.md",
           "CONTRIBUTING.md"
         ]

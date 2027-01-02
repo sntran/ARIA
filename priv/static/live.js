@@ -263,9 +263,10 @@ function load(navigationType) {
   history.back();
 }
 
-// The fields of a search have the values of the URL.
+// The fields of a search have the values of the URL. The others keep the ones of the server.
 function fill(fields) {
   for (const field of fields) {
+    if (/^(submit|image|reset|button|hidden|file)$/.test(field.type)) continue;
     const values = url.searchParams.getAll(field.name);
     if (["checkbox", "radio"].includes(field.type)) field.checked = values.includes(field.value);
     else if (field.matches("input[name], textarea[name]")) field.value = values[0] ?? "";

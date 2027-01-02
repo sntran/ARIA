@@ -1,7 +1,9 @@
 defmodule BoardTest do
-  # The tests use the board as a browser does: with `fetch`, over HTTP.
+  # The tests of the pages do what a person does: see `ARIA.Test`. The other ones use HTTP.
   use ExUnit.Case
   use Web
+
+  import ARIA.Test
 
   alias Board.People
   alias Board.Signature
@@ -21,7 +23,14 @@ defmodule BoardTest do
     ticket
   end
 
-  defp get(path, headers \\ %{}), do: await(fetch(@url <> path, headers: headers))
+  # The board of a person, after the form for the name.
+  defp person(name, options \\ []) do
+    page = open(Board, "/", options)
+    fill(page, "Your name", name)
+    click(page, "button", "Keep")
+  end
+
+  defp get(path), do: await(fetch(@url <> path))
 
   defp post(path, fields, cookie, headers \\ %{}) do
     form = Enum.reduce(fields, FormData.new(), fn {k, v}, form -> FormData.append(form, k, v) end)
@@ -29,41 +38,16 @@ defmodule BoardTest do
     await(fetch(@url <> path, method: "POST", body: form, headers: headers, redirect: "manual"))
   end
 
-  defp text(response), do: await(Response.text(response))
-  defp note(html), do: Regex.run(~r{<output[^>]*>(?:<\?start[^>]*>)?([^<]*)}, html) |> List.last()
+  defp note(response) do
+    html = await(Response.text(response))
+    Regex.run(~r{<output[^>]*>(?:<\?start[^>]*>)?([^<]*)}, html) |> List.last()
+  end
 
   defp user(name) do
     response = post("/session", %{"user" => name}, "")
     assert {response.status, Headers.get(response.headers, "location")} == {303, "/"}
     response.headers |> Headers.get("set-cookie") |> String.split(";") |> hd()
   end
-
-  # An open page: its stream of events, as the script of the page reads it.
-  defp open(path, cookie) do
-    controller = AbortController.new()
-    headers = %{"accept" => "text/event-stream", "cookie" => cookie}
-    response = await(fetch(@url <> path, headers: headers, signal: controller.signal))
-    reader = ReadableStream.get_reader(response.body)
-    [_all, name] = Regex.run(~r{id: (.*?)/.*\nevent: page}, until(reader, "event: url"))
-
-    close = fn ->
-      AbortController.abort(controller)
-      get(path <> "?aria-closed=" <> name).status
-    end
-
-    %{reader: reader, name: name, close: close}
-  end
-
-  defp until(reader, text, read \\ "") do
-    if read =~ text do
-      read
-    else
-      %{value: value, done: false} = await(ReadableStreamDefaultReader.read(reader))
-      until(reader, text, read <> to_string(value))
-    end
-  end
-
-  defp nobody(place), do: if(People.at(place) != [], do: nobody(place))
 
   defp import_file(name, text) do
     form = %{"file" => File.new([text], name)}
@@ -78,36 +62,64 @@ defmodule BoardTest do
     end
   end
 
-  test "a person adds, moves, edits, and deletes a ticket, with no script" do
-    ann = user("Ann")
-    assert post("/", %{"title" => "<b>One</b>"}, ann).status == 303
-    html = text(get("/", %{"cookie" => ann}))
-    assert html =~ "&#60;b&#62;One&#60;/b&#62;"
-    assert [%{id: id, by: "Ann", column: "todo"}] = Tickets.all()
+  for script <- [true, false] do
+    test "a person adds, moves, edits, and deletes a ticket, with script: #{script}" do
+      page = person("Ann", script: unquote(script))
+      fill(page, "Title of a new ticket", "<b>One</b>")
+      click(page, "button", "Add")
+      assert value(page, "Title of a new ticket") == ""
+      assert page |> within("region", "To do 1") |> text("listitem") =~ "Ann, no comments"
 
-    assert post("/", %{"move" => "#{id} done"}, ann).status == 303
-    assert {0, []} = Tickets.column("todo", "", 20)
-    assert {1, [%{id: ^id}]} = Tickets.column("done", "ONE", 20)
-    assert {0, []} = Tickets.column("done", "two", 20)
+      click(page, "button", "Move <b>One</b>")
+      click(page, "button", "Move to Done")
+      refute_has(page, "region", "To do 1")
+      page |> within("region", "Done 1") |> click("link", "<b>One</b>")
+      assert title(page) == "<b>One</b> - Board"
 
-    path = "/tickets/#{id}"
-    assert text(post(path, %{"edit" => "1"}, ann)) =~ ~s(<button name="save" value="1")
-    fields = %{"save" => "1", "title" => "Two", "text" => "Text"}
-    assert post(path, fields, ann).status == 303
-    assert post(path, %{"comment" => "Good"}, ann).status == 303
-    assert %{title: "Two", text: "Text", comments: [%{by: "Ann", text: "Good"}]} = Tickets.get(id)
+      click(page, "button", "Edit")
+      fill(page, "Title", "Two")
+      fill(page, "Text", "Text")
+      click(page, "button", "Save")
+      assert text(page, "heading", "Two") == "Two"
 
-    # A person with the old page does not remove the work of a different person.
-    html = text(post(path, %{fields | "text" => "Other"}, user("Ben")))
-    assert note(html) == "A different person edited this ticket."
-    assert html =~ "Other" and Tickets.get(id).text == "Text"
+      fill(page, "New comment", "Good")
+      enter(page, "New comment")
+      assert text(page, "log", "Comments") =~ ~r/^Ann, .* Good$/
+      assert [%{title: "Two", text: "Text", comments: [%{by: "Ann"}]}] = Tickets.all()
 
-    post(path, %{"delete" => "1"}, ann)
-    assert text(get(path)) =~ "This ticket does not exist."
+      click(page, "button", "Delete")
+
+      page
+      |> within("dialog", "Delete this ticket and its comments?")
+      |> click("button", "Delete")
+
+      assert text(page, "heading") == "This ticket does not exist."
+    end
+  end
+
+  test "a person with the old page does not remove the work of a different person" do
+    %{id: id} = ticket("One")
+    save = %{"save" => "1", "title" => "Two", "text" => "Text"}
+    assert post("/tickets/#{id}", save, user("Ann")).status == 303
+    response = post("/tickets/#{id}", %{save | "text" => "Other"}, user("Ben"))
+    assert note(response) == "A different person edited this ticket."
+    assert Tickets.get(id).text == "Text"
+  end
+
+  test "a search, and a column with more cards" do
+    for number <- 1..21, do: ticket("Ticket #{number}")
+    page = person("Ann")
+    todo = within(page, "region", ~r/^To do/)
+    assert length(all(todo, "listitem")) == 20
+    click(todo, "link", "Show more")
+    assert length(all(todo, "listitem")) == 21
+    fill(page, "Search the titles", "20")
+    assert url(page) == "/?q=20"
+    assert for(link <- all(todo, "link"), do: link.text) == ["Ticket 20"]
   end
 
   test "only a signature of this server gives a name" do
-    assert note(text(post("/", %{"title" => "One"}, ""))) == "Write your name first."
+    assert note(post("/", %{"title" => "One"}, "")) == "Write your name first."
     [_name, value] = String.split(user("Ann"), "=", parts: 2)
     [_ann, signature] = String.split(value, ".")
     ben = Base.url_encode64("Ben", padding: false)
@@ -119,7 +131,7 @@ defmodule BoardTest do
           "board=%%.%%",
           "board=a.b.c"
         ],
-        do: assert(note(text(post("/", %{"title" => "One"}, cookie))) == "Write your name first.")
+        do: assert(note(post("/", %{"title" => "One"}, cookie)) == "Write your name first.")
 
     assert Tickets.all() == []
     header = %{"sec-fetch-site" => "cross-site"}
@@ -142,25 +154,36 @@ defmodule BoardTest do
 
   test "the people in the list, and only one person edits a ticket" do
     %{id: id} = ticket("One")
-    ann = open("/tickets/#{id}", user("Ann"))
-    ben = open("/tickets/#{id}", user("Ben"))
-    assert Enum.sort(People.at({:ticket, "#{id}"})) == ["Ann", "Ben"]
+    [ann, ben] = for name <- ["Ann", "Ben"], do: click(person(name), "link", "One")
+    assert_has(ann, "status", nil, text: "Also here: Ben.")
+    people = all(within(ann, "list", "People who are here"), "listitem")
+    assert for(person <- people, do: person.text) == ["Ann", "Ben"]
 
-    assert post("/tickets/#{id}", %{"edit" => "1"}, "", %{"aria-live" => ann.name}).status == 204
-    until(ben.reader, "Ann edits this ticket now.")
-    assert post("/tickets/#{id}", %{"edit" => "1"}, "", %{"aria-live" => ben.name}).status == 204
-    until(ben.reader, "Ann edits this ticket now.")
+    click(ann, "button", "Edit")
+    assert_has(ben, "status", nil, text: ~r/^Ann edits this ticket now/)
+    click(ben, "button", "Edit")
+    refute_has(ben, "form", "Edit the ticket")
     assert People.at({:edit, "#{id}"}) == ["Ann"]
 
-    act(%{"action" => "comment", "id" => id, "text" => "Good"})
-    until(ann.reader, "Good")
+    fill(ben, "New comment", "Good")
+    click(ben, "button", "Send")
+    assert_has(ann, "log", "Comments", text: ~r/Good/)
 
-    # A person who closes the page goes out of the list at once, and the next one can edit.
-    assert ann.close.() == 204
-    nobody({:edit, "#{id}"})
-    assert post("/tickets/#{id}", %{"edit" => "1"}, "", %{"aria-live" => ben.name}).status == 204
+    # A person who leaves the page goes out of the list at once, and the next one can edit.
+    click(ann, "link", "All tickets")
+    refute_has(ben, "status", nil, text: ~r/^Ann edits/)
+    click(ben, "button", "Edit")
+    assert_has(ben, "form", "Edit the ticket")
     assert People.at({:edit, "#{id}"}) == ["Ben"]
-    assert ben.close.() == 204
+  end
+
+  test "a file of a person, and its result" do
+    page = person("Ann")
+    click(page, "button", "Import")
+    fill(page, "File", File.new(["One\nTwo\n"], "a.txt"))
+    click(page, "button", "Start")
+    assert_has(page, "status", nil, text: "Import of 2 tickets: Done")
+    assert_has(page, "link", "Two")
   end
 
   test "an export is a correct import" do

@@ -15,7 +15,7 @@ defmodule ARIA.Template.Warnings do
         add(token, {at_line(html, first, token), where}, options[:file])
       end)
 
-    for {line, text} <- html |> HTML.parse(first) |> Accessibility.faults(template: true),
+    for {line, text} <- html |> HTML.parse(line: first) |> Accessibility.faults(template: true),
         do: IO.warn(text, %{env | line: line})
   end
 

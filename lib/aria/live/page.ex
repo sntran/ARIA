@@ -477,9 +477,15 @@ defmodule ARIA.Live.Page do
     Promise.then(promise, tell.(:fulfilled), tell.(:rejected))
   end
 
-  # A rejection with no `catch` is a fault of the page. The exit has the place of the fault.
+  # A rejection with no `catch` is a fault of the page, as an exception in a callback. It has
+  # the place of the fault.
   defp value(_promise, {:fulfilled, value}), do: value
-  defp value(promise, {:rejected, _reason}), do: Web.await(promise)
+
+  defp value(promise, {:rejected, _reason}) do
+    Web.await(promise)
+  catch
+    :exit, reason -> :erlang.raise(:error, reason, __STACKTRACE__)
+  end
 
   defp promises(%Promise{} = promise), do: [promise]
 

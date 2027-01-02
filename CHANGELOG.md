@@ -37,6 +37,9 @@ The first version:
   label, a button with no name, a page with no language, and a wrong attribute of WAI-ARIA.
 - `aria-expanded="{{true}}"`, and the other attributes with the values "true" and "false", get
   these texts.
+- `ARIA.Test`: a test of a page does what a person does. It finds an element by its role and its
+  name, and it fails for a page that a person with a screen reader cannot use. The tests
+  compare it with Chrome, Firefox, and WebKit. The guide "Tests" tells more.
 - The guide "Accessibility", and the two examples pass the checks of axe.
 - `examples/benchmark`: the same pages with `ARIA.Live` and with Phoenix LiveView, and a task
   that measures the two.
