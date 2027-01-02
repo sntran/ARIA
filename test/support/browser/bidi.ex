@@ -83,6 +83,15 @@ defmodule ARIA.Test.Browser.BiDi do
     call(session, "input.performActions", %{context: tab, actions: [source]})
   end
 
+  # The browser finds the elements with a role and a name. The result is the numbers in
+  # their attributes `data-number`.
+  def numbers(session, tab, _numbers, {role, name}) do
+    locator = %{type: "accessibility", value: %{role: role, name: name}}
+    params = %{context: tab, locator: locator}
+    %{"nodes" => nodes} = call!(session, "browsingContext.locateNodes", params)
+    for %{"value" => %{"attributes" => %{"data-number" => number}}} <- nodes, do: number
+  end
+
   defp locate(session, tab, locator) do
     locator =
       case locator do

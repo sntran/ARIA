@@ -156,6 +156,10 @@ defmodule ARIA.Test.Browser do
     end
   end
 
+  @doc "The `numbers` of the elements with a role and a name, as the browser computes them."
+  def numbers(page, numbers, locator),
+    do: page.driver.numbers(page.session, page.tab, numbers, locator)
+
   @doc "Types a text with the keyboard, in the element with the focus."
   def type(page, text), do: page.driver.type(page.session, page.tab, text)
 

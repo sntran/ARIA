@@ -45,6 +45,9 @@ defp row(product) do
 end
 ```
 
+A template with a control that has no name gives a warning when it compiles: see "Warnings" in
+`ARIA.Template`.
+
 The parts of a page have names too: one `<main>`, a `<title>` for each view, one `<h1>`, and
 `<html lang>`.
 

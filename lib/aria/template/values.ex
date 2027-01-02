@@ -36,13 +36,14 @@ defmodule ARIA.Template.Values do
           | {:until, String.t(), open :: non_neg_integer()}
 
   @typedoc """
-  A text, a value with its kind, an attribute that is only a value, or the start or the end
-  of an element.
+  A text, a value with its kind, an attribute that is only a value, the number of the lines
+  in the code of the value before it, or the start or the end of an element.
   """
   @type part ::
           String.t()
           | {kind(), Macro.t()}
           | {:attribute, name :: String.t(), Macro.t()}
+          | {:lines, pos_integer()}
           | {:open, name :: String.t(), value? :: boolean()}
           | {:close, name :: String.t()}
   @type kind :: :place | :flat | :json
@@ -61,6 +62,7 @@ defmodule ARIA.Template.Values do
   with a value becomes `{:element, name, parts}` at its end.
   """
   def add("", state), do: state
+  def add({:lines, _number}, state), do: state
 
   def add(text, %{parts: [before | parts]} = state) when is_binary(text) and is_binary(before),
     do: %{state | parts: [before <> text | parts]}
@@ -144,8 +146,9 @@ defmodule ARIA.Template.Values do
 
       [before, token, rest] ->
         line = line + lines(before)
-        {found, where, rest, line} = step(where, before, token, rest, line, file)
-        parse(rest, where, line, file, Enum.reverse(found, parts))
+        {found, where, rest, next} = step(where, before, token, rest, line, file)
+        found = if next > line, do: found ++ [{:lines, next - line}], else: found
+        parse(rest, where, next, file, Enum.reverse(found, parts))
     end
   end
 

@@ -33,6 +33,10 @@ The first version:
   list of 1,000 rows needs 1 ms of the processor.
 - The stream of events is compressed with Zstandard for a browser that can read it. A sort of
   1,000 rows sends 18 KB, and not 425 KB.
+- A template gives a warning when it compiles for a picture with no `alt`, a field with no
+  label, a button with no name, a page with no language, and a wrong attribute of WAI-ARIA.
+- `aria-expanded="{{true}}"`, and the other attributes with the values "true" and "false", get
+  these texts.
 - The guide "Accessibility", and the two examples pass the checks of axe.
 - `examples/benchmark`: the same pages with `ARIA.Live` and with Phoenix LiveView, and a task
   that measures the two.

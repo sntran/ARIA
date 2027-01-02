@@ -14,7 +14,8 @@ defmodule ARIA.Template do
 
     * `{{value}}` is an expression of Elixir, in text or in the quotes of an attribute.
     * When an attribute is only a value, `nil` and `false` remove the attribute, and `true`
-      gives it no value.
+      gives it no value. An attribute with the values "true" and "false" gets these texts, for
+      example `aria-expanded="{{open?}}"` or `draggable="{{mine?}}"`. To remove it, give `nil`.
     * `<%= if ... do %>` and the other tags of `EEx` are for a condition and a loop.
 
   The syntax `{{value}}` is the one of two proposals for the element `<template>`:
@@ -35,6 +36,22 @@ defmodule ARIA.Template do
       <script type="application/ld+json">
         {"@type": "Product", "name": {{product.name}}, "offers": {{offers}}}
       </script>
+
+  ## Warnings
+
+  When a template compiles, it gives a warning for a fault that a person with a screen reader
+  would find:
+
+    * A picture with no `alt`. For a picture with no information, write `alt=""`.
+    * A field with no `<label>`. A `placeholder` is not a label.
+    * A button, a link, or a dialog with no name, for example a button with only an icon.
+    * An `<html>` with no `lang`.
+    * An attribute, a role, or a value that WAI-ARIA does not have, for example
+      `aria-labeledby` or `aria-expanded="yes"`.
+
+  Each warning is certain. The template is only a part of a page: when a value or a different
+  template can correct a fault, there is no warning. To find these warnings in CI, use
+  `mix compile --warnings-as-errors`.
 
   ## The changes of a page
 
@@ -68,6 +85,7 @@ defmodule ARIA.Template do
   """
 
   alias ARIA.Template.Engine
+  alias ARIA.Template.Warnings
 
   @typedoc """
   The result of `~HTML`, or of `~H` of Phoenix LiveView: see the guide
@@ -77,12 +95,15 @@ defmodule ARIA.Template do
 
   @doc "A template. See the module."
   defmacro sigil_HTML({:<<>>, meta, [text]}, []) do
-    EEx.compile_string(text,
-      engine: Engine,
+    options = [
       file: __CALLER__.file,
       line: __CALLER__.line + if(meta[:indentation], do: 1, else: 0),
       indentation: meta[:indentation] || 0
-    )
+    ]
+
+    code = EEx.compile_string(text, [engine: Engine] ++ options)
+    Warnings.warn(text, options, __CALLER__)
+    code
   end
 
   @doc """

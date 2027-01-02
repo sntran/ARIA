@@ -1,0 +1,89 @@
+5 banner
+5 heading Green tea
+5 emphasis
+6 navigation Main
+6 link Home page
+6 img page
+7 main
+8 region Our products
+8 heading Our
+8 heading products
+9 paragraph
+10 article
+11 form New ticket
+12 textbox Name
+13 textbox E-mail
+14 searchbox Search
+15 spinbutton Number
+16 slider Range
+17 checkbox I agree to the rules
+17 link the rules
+18 radio One
+19 radio Two
+20 combobox Kind
+20 option Green
+20 option Black
+21 listbox Many
+21 option A
+21 option B
+22 textbox Text
+23 textbox Only a placeholder
+24 textbox Only a title
+25 combobox With a list
+26 textbox First second
+27 button Submit
+27 button Send
+27 button Reset
+27 button Count
+28 button Go
+29 group Group of fields
+31 button Save
+32 button Close the window
+33 button With a title
+34 button An icon
+34 img An icon
+35 button AB
+36 button A C D E
+37 button Shown
+38 button Two lines
+42 button The text
+43 button A div button
+44 switch Our
+45 list
+45 listitem
+46 list Steps
+46 listitem
+47 table Stock
+47 caption
+48 rowgroup
+48 row Name Count
+48 columnheader Name
+48 columnheader Count
+49 rowgroup
+49 row Tea 5
+49 rowheader Tea
+49 cell 5
+50 img A picture
+51 figure The map
+51 img Map
+52 status Result
+53 progressbar Import
+54 meter Space
+55 group
+55 button More
+55 paragraph
+56 group
+56 button Closed
+57 dialog Delete it?
+57 heading Delete it?
+57 button Yes
+60 search
+60 paragraph
+61 status
+62 alert
+63 log Chat
+64 tablist Parts
+64 tab Part 1
+65 button Buy now
+66 complementary
+68 contentinfo

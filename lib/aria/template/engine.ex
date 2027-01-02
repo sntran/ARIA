@@ -28,6 +28,7 @@ defmodule ARIA.Template.Engine do
 
   import ARIA.Template, only: [to_iodata: 1]
 
+  alias ARIA.Accessibility
   alias ARIA.Template.HEEx
   alias ARIA.Template.Values
 
@@ -212,6 +213,13 @@ defmodule ARIA.Template.Engine do
 
   def attribute(name, value), do: [name, ~s(="), flat(value), ~s(")]
 
+  # An attribute with the values "true" and "false", such as `aria-expanded`.
+  def true_false(name, {:safe, [{:initial, value}]}),
+    do: {:initial, {:safe, true_false(name, value)}}
+
+  def true_false(name, value) when is_boolean(value), do: attribute(name, to_string(value))
+  def true_false(name, value), do: attribute(name, value)
+
   def attribute_value([_name, _quote, value, _end]), do: value
   def attribute_value(_attribute), do: ""
 
@@ -240,7 +248,7 @@ defmodule ARIA.Template.Engine do
 
   def handle_expr(state, "", expr), do: %{state | code: [expr | state.code]}
 
-  defp add(part, state) when is_binary(part) or elem(part, 0) in [:open, :close],
+  defp add(part, state) when is_binary(part) or elem(part, 0) in [:open, :close, :lines],
     do: Values.add(part, state)
 
   defp add({:place, expr}, state) do
@@ -259,8 +267,12 @@ defmodule ARIA.Template.Engine do
           {variable, call(:place, [name, given]), expr, state}
 
         {:attribute, name, expr} ->
-          {{:attribute, name, variable}, call(:attribute, [name, given]), expr,
-           Values.mark(state)}
+          kind =
+            if name |> String.trim() |> Accessibility.true_false?(),
+              do: :true_false,
+              else: :attribute
+
+          {{:attribute, name, variable}, call(kind, [name, given]), expr, Values.mark(state)}
 
         {kind, expr} ->
           {{:value, variable}, call(kind, [given]), expr, Values.mark(state)}

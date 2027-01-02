@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="en">
+  <head><title>Roles and names</title></head>
+  <body>
+    <header><h1>Green <em>tea</em></h1></header>
+    <nav aria-label="Main"><a href="#1">Home <img src="data:image/gif;base64,R0lGODlhAQABAAAAACwAAAAAAQABAAA=" alt="page"></a><a>No link</a></nav>
+    <main>
+      <section aria-labelledby="t1 t2"><h2 id="t1">Our</h2><h3 id="t2">products</h3></section>
+      <section><p>No name</p></section>
+      <article><header>In an article</header><footer>In an article</footer></article>
+      <form aria-label="New ticket">
+        <label>Name <input name="name"></label>
+        <label for="mail">E-mail</label><input id="mail" type="email">
+        <label>Search <input type="search"></label>
+        <input aria-label="Number" type="number">
+        <input aria-label="Range" type="range">
+        <label><input type="checkbox"> I agree to <a href="#2">the rules</a></label>
+        <label><input type="radio" name="r"> One</label>
+        <label><input type="radio" name="r"> Two</label>
+        <label>Kind <select name="kind"><option>Green</option><option selected>Black</option></select></label>
+        <label>Many <select multiple><option>A</option><option>B</option></select></label>
+        <label>Text <textarea>typed</textarea></label>
+        <input placeholder="Only a placeholder">
+        <input title="Only a title">
+        <input aria-label="With a list" list="list"><datalist id="list"><option>Item</option></datalist>
+        <label for="two">First</label><label for="two">second</label><input id="two">
+        <input type="submit"><input type="submit" value="Send"><input type="reset"><input type="button" value="Count">
+        <input type="image" src="data:image/gif;base64,R0lGODlhAQABAAAAACwAAAAAAQABAAA=" alt="Go">
+        <fieldset><legend>Group of fields</legend></fieldset>
+      </form>
+      <button>Save</button>
+      <button aria-label="Close the window">×</button>
+      <button title="With a title"><svg width="9" height="9"><path d="M0 0"/></svg></button>
+      <button><svg width="9" height="9" role="img"><title>An icon</title></svg></button>
+      <button><span>A</span><span>B</span></button>
+      <button><span>A</span> <b>C</b><div>D</div>E</button>
+      <button>Shown<span hidden> hidden</span><span aria-hidden="true"> for eyes</span></button>
+      <button>
+        Two
+        lines
+      </button>
+      <button aria-pressed="false" title="The title">The text</button>
+      <div role="button" tabindex="0">A div <i>button</i></div>
+      <span role="switch" aria-checked="true" aria-labelledby="t1"></span>
+      <ul><li>Item</li></ul>
+      <ol aria-label="Steps"><li>Step</li></ol>
+      <table><caption>Stock</caption>
+        <thead><tr><th scope="col">Name</th><th>Count</th></tr></thead>
+        <tbody><tr><th scope="row">Tea</th><td>5</td></tr></tbody></table>
+      <img src="data:image/gif;base64,R0lGODlhAQABAAAAACwAAAAAAQABAAA=" alt="A picture"><img src="data:image/gif;base64,R0lGODlhAQABAAAAACwAAAAAAQABAAA=" alt="">
+      <figure><img src="data:image/gif;base64,R0lGODlhAQABAAAAACwAAAAAAQABAAA=" alt="Map"><figcaption>The map</figcaption></figure>
+      <output aria-label="Result">42</output>
+      <label>Import <progress max="10" value="5"></progress></label>
+      <meter aria-label="Space" value="0.5"></meter>
+      <details open><summary>More</summary><p>Text</p></details>
+      <details><summary>Closed</summary><button>In closed details</button></details>
+      <dialog open aria-labelledby="question"><h2 id="question">Delete it?</h2><button>Yes</button></dialog>
+      <dialog><button>In a closed dialog</button></dialog>
+      <div popover><button>In a closed popover</button></div>
+      <search><p>Search region</p></search>
+      <p role="status">Saved</p>
+      <div role="alert">No connection</div>
+      <div role="log" aria-label="Chat">Hello</div>
+      <div role="tablist" aria-label="Parts"><button role="tab" aria-selected="true">Part 1</button></div>
+      <x-card><template shadowrootmode="open"><button><slot></slot> now</button></template>Buy</x-card>
+      <aside>Beside</aside>
+    </main>
+    <footer>The end</footer>
+  </body>
+</html>

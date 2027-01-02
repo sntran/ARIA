@@ -103,7 +103,7 @@ defmodule ARIA.Template.ValuesTest do
     {texts, values} = Enum.split_with(parts, &is_binary/1)
 
     code =
-      for value <- values, elem(value, 0) not in [:open, :close] do
+      for value <- values, elem(value, 0) not in [:open, :close, :lines] do
         case value do
           {kind, value} when kind in [:place, :flat, :json] -> Macro.to_string(value)
           {:attribute, " b", value} -> Macro.to_string(value)

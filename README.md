@@ -8,7 +8,7 @@ the tag for it.
 | Part | What it does |
 | --- | --- |
 | `ARIA.Live` | A page that shows each change at once: a click of the user, and a change of a different user. |
-| `ARIA.Template` | The templates. The library finds the values that change. |
+| `ARIA.Template` | The templates. The library finds the values that change, and gives a warning for a control with no name. |
 | [Accessibility](guides/accessibility.md) | What HTML gives, what the library keeps, and how to check a page. |
 | [Components](guides/components.md) | Functions that give HTML, with a declarative shadow root for the look. |
 | [Templates of LiveView](guides/liveview-templates.md) | A page can use `~H` and function components. The library does not need LiveView. |

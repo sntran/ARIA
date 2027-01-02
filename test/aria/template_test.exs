@@ -72,8 +72,8 @@ defmodule ARIA.TemplateTest do
           {~HTML|<a b={{1}}><a b={{2}}></a>{{3}}</a>|, ~s(<a b="1">[1:<a b="2"></a>][2:3]</a>)},
           {~HTML|{{0}}<a b={{1}}><a b={{2}}></a>{{3}}</a>|,
            ~s([1:0][4:<a b="1">[2:<a b="2"></a>][3:3]</a>])},
-          {~HTML|{{0}}<input a={{1}}><IMG a={{2}}/><p>|,
-           ~s([1:0][2:<input a="1">][3:<IMG a="2"/>]<p>)},
+          {~HTML|{{0}}<input a={{1}}><IMG alt={{2}}/><p>|,
+           ~s([1:0][2:<input a="1">][3:<IMG alt="2"/>]<p>)},
           # An element with no end is in the place of the element around it.
           {~HTML|{{0}}<ul><li a={{1}}>b<li></ul><p a={{2}}>|,
            ~s([1:0][2:<ul><li a="1">b<li></ul>]<p a="2">)},
@@ -87,8 +87,8 @@ defmodule ARIA.TemplateTest do
           {~HTML|{{0}}<table><tbody><tr a={{1}}></tr></tbody></table>|,
            ~s([1:0]<table><tbody>[2:<tr a="1"></tr>]</tbody></table>)},
           # No marker can be around these elements.
-          {~HTML|<html a={{1}}><head a={{2}}></head><body a={{3}}>{{4}}</body></html>|,
-           ~s(<html a="1"><head a="2"></head><body a="3">[1:4]</body></html>)},
+          {~HTML|<html lang={{1}}><head a={{2}}></head><body a={{3}}>{{4}}</body></html>|,
+           ~s(<html lang="1"><head a="2"></head><body a="3">[1:4]</body></html>)},
           # A condition in a tag, and a template that is one element.
           {~HTML|{{0}}<p <%= if true do %>a="{{1}}"<% end %>>{{2}}</p>|,
            ~s([1:0][3:<p a="1">[2:2]</p>])},
@@ -358,7 +358,9 @@ defmodule ARIA.TemplateTest do
 
   test "an initial value does not change the page" do
     page = fn text ->
-      parts(~HTML|<p id="a-{{initial text}}">{{initial text}} <input value="{{initial text}}">|)
+      parts(
+        ~HTML|<p id="a-{{initial text}}">{{initial text}} <input value="{{initial text}}" title="Text">|
+      )
     end
 
     assert IO.iodata_to_binary(Changes.changes(page.("a"), page.("b"))) == ""
@@ -465,7 +467,7 @@ defmodule ARIA.TemplateTest do
   test "after a new connection, a form around a different value keeps its text" do
     page = fn names, count ->
       parts(~HTML"""
-      {{~HTML|<form><ul>{{for name <- names, do: ~HTML(<li id="{{name}}">)}}</ul><input>{{count}}</form>|}}
+      {{~HTML|<form><ul>{{for name <- names, do: ~HTML(<li id="{{name}}">)}}</ul><input title="Text">{{count}}</form>|}}
       """)
     end
 

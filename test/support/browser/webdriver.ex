@@ -65,15 +65,21 @@ defmodule ARIA.Test.Browser.WebDriver do
     :ok
   end
 
+  # The ones of these elements with a role and a name, by their attributes `data-number`.
+  def numbers(session, tab, numbers, {role, name}) do
+    run(session, tab, fn url ->
+      for number <- numbers,
+          id = locate(url, ~s([data-number="#{number}"])),
+          computed?(url, id, role, name),
+          do: number
+    end)
+  end
+
   defp locate(url, {role, name}) do
     {:ok, elements} = command(url, "POST", "/elements", css(@controls))
 
     Enum.find_value(elements, fn %{@element => id} ->
-      with {:ok, label} <- command(url, "GET", "/element/#{id}/computedlabel"),
-           {:ok, computed} <- command(url, "GET", "/element/#{id}/computedrole"),
-           true <- match?(role, name, computed, label),
-           do: id,
-           else: (_other -> nil)
+      if computed?(url, id, role, name), do: id
     end)
   end
 
@@ -82,6 +88,13 @@ defmodule ARIA.Test.Browser.WebDriver do
       {:ok, %{@element => id}} -> id
       {:error, _none} -> nil
     end
+  end
+
+  defp computed?(url, id, role, name) do
+    with {:ok, label} <- command(url, "GET", "/element/#{id}/computedlabel"),
+         {:ok, computed} <- command(url, "GET", "/element/#{id}/computedrole"),
+         do: match?(role, name, computed, label),
+         else: (_error -> false)
   end
 
   # For a field in its <label>, WebKit adds the value or a button of the field to the name,
