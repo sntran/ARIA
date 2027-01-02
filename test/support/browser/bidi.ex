@@ -40,6 +40,9 @@ defmodule ARIA.Test.Browser.BiDi do
 
   # A change of the page can remove the element at each step.
   def click(session, tab, locator) do
+    # Chrome can wait for a tab behind with no end: it finds no role, and sends no input.
+    call!(session, "browsingContext.activate", %{context: tab})
+
     with {:ok, id} <- locate(session, tab, locator),
          element = %{sharedId: id},
          {:ok, _result} <- call(session, "script.callFunction", scroll(tab, element)),
@@ -71,13 +74,12 @@ defmodule ARIA.Test.Browser.BiDi do
           type <- ["keyDown", "keyUp"],
           do: %{type: type, value: key}
 
+    call!(session, "browsingContext.activate", %{context: tab})
     {:ok, _result} = perform(session, tab, %{type: "key", id: "keyboard", actions: actions})
     :ok
   end
 
-  # Chrome sends the input of a tab behind only after 5 seconds.
   defp perform(session, tab, source) do
-    call!(session, "browsingContext.activate", %{context: tab})
     call(session, "input.performActions", %{context: tab, actions: [source]})
   end
 
