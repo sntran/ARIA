@@ -191,9 +191,12 @@ defmodule BoardTest do
 
   test "a stop of the import keeps the tickets before it" do
     file = File.new([String.duplicate("a\n", 10_000)], "a.txt")
+    # The table takes no lines until the stop: the import cannot come to its end before it.
+    :ok = :sys.suspend(Tickets)
     assert Board.Import.start(file, "Ann") == :ok
     assert Board.Import.start(file, "Ben") == {:error, "A different import runs now."}
     assert post("/", %{"stop" => "1"}, user("Ann")).status == 303
+    :ok = :sys.resume(Tickets)
     {count, status} = imported()
     assert status == "Stopped" and count < 10_000
     # The last rows can be in the table with no count.

@@ -55,7 +55,7 @@ A screen reader reads a change only when it is in a live region:
 | The change | The element |
 | --- | --- |
 | The result of the form or of the click | `<output>` |
-| A message about the state of the page | An element with `role="status"` |
+| A message about the state of the page, or the number of results of a live search | An element with `role="status"` |
 | A new item at the end of a list, such as in a chat | `<div role="log">` with the list in it |
 | An error that the user must know at once | An element with `role="alert"` |
 
@@ -78,8 +78,42 @@ screen reader reads only the new text. Three rules make this work:
 """
 ```
 
+A key in a live search changes the URL, but it does not load a page. Thus a screen reader gets
+only the text of the live region, and not the title of the page for each key.
+
 Do not make a live region of a full page, or of a value that changes each second: the screen
 reader then never stops.
+
+## Tell the user to wait
+
+**A slow network.** You write nothing for this. When the answer to a form or to a
+live search needs more than 1 second, the script tells it to the browser with the
+[Navigation API](https://html.spec.whatwg.org/multipage/nav-history-apis.html#navigation-api).
+The browser can then show that the page loads, and tell it to a screen reader, as for a link.
+Chrome shows its sign in the tab, and the button Stop. Our tests with Firefox and WebKitGTK
+showed no sign.
+
+A click with no connection is not lost. The browser connects again by itself, and then the
+click goes to the server.
+
+**Long work on the server.** Start the work in a different process, and show it from the state
+of the page. Then each browser shows it, and the page works during that time:
+
+```elixir
+def render(%{import: :runs} = state) do
+  ~HTML"""
+  <p role="status">The import runs.</p>
+  <progress aria-label="Import" max="100" value="{{state.percent}}"></progress>
+  """
+end
+```
+
+**A region that is not ready.** The attribute `aria-busy` is for the element that changes, for
+example a table that gets its rows: `<table aria-busy="{{state.loads}}">`. Do not write it on
+the button that starts the change, or around a message: a screen reader can hide the content
+of a busy element.
+
+Do not disable a button while the user waits: a disabled button loses the focus.
 
 ## The focus
 
@@ -145,3 +179,7 @@ The examples of this library pass the checks of axe.
     of the parts that HTML does not have, such as tabs.
   * The [Web Content Accessibility Guidelines](https://www.w3.org/TR/WCAG22/) are the criteria that
     many laws use.
+  * The criterion [Status Messages](https://www.w3.org/TR/WCAG22/#status-messages) asks that a
+    screen reader gets the messages about waiting, and about the result of an action.
+  * The attribute [`aria-busy`](https://www.w3.org/TR/wai-aria-1.2/#aria-busy) tells that an
+    element changes.

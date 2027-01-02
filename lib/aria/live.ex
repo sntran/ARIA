@@ -84,6 +84,9 @@ defmodule ARIA.Live do
 
   A link to a different page calls the `c:init/1` of that page, in the same process.
 
+  When the answer to a form or to a live search needs more than 1 second, the browser can
+  show that the page loads: see [Accessibility](accessibility.md).
+
   The process stops at once when the user closes the page. A program that is not a browser
   never connects: its process stops after 15 seconds. When 1,000 processes wait for their
   first stream, more requests leave no process, and the connection of the browser makes one.

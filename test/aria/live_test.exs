@@ -793,10 +793,12 @@ defmodule ARIA.LiveTest do
     [process] = :pg.get_members(Page, page.headers["aria-live"])
     AbortController.abort(page.abort)
 
-    # The server finds the closed connection when it writes.
+    # The server finds the closed connection when it writes. The timer is the one of that
+    # stream: the process can start to wait at any time, and then has a different timer.
     until(fn ->
-      if not waits?(process), do: end_timer(process)
-      waits?(process)
+      %{stream: stream, timer: timer} = :sys.get_state(process)
+      if stream, do: send(process, {:timeout, timer, :page})
+      stream == nil
     end)
 
     assert {204, ""} = post(url <> "/products", %{"more" => "1"}, page.headers)

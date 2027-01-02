@@ -6,7 +6,7 @@ const live = document.querySelector("aria-live");
 // The name of the page on the server, and the version that the browser shows: `name/version`.
 let id = live.getAttribute("page"), url = new URL(location);
 let stream, page, opened, connected = false, delay = 0, visited;
-let changes = Promise.resolve(), requests = Promise.resolve(), waiting = 0;
+let changes = Promise.resolve(), requests = Promise.resolve(), waiting = 0, typed;
 
 const name = () => id.split("/")[0];
 // The third part of a version is the document around the page, with no places.
@@ -95,9 +95,25 @@ function change(step) {
 // Each request waits for the one before it: the server gets them in their sequence.
 function request(step) {
   waiting++;
-  const answer = requests.then(step).finally(() => waiting--);
+  const timer = setTimeout(slow, 1_000);
+  const answer = requests.then(step).finally(() => {
+    waiting--;
+    clearTimeout(timer);
+  });
   requests = answer.catch(() => {});
   return answer;
+}
+
+// The browser can show the user that the page waits for the answer of a slow form or search.
+// It shows this only for a navigation: this one keeps the page, and ends with the last answer.
+// A fast request has none: for a screen reader, the end of a navigation is the load of a page.
+// A link has its own navigation, and a new one would stop it.
+function slow() {
+  if (window.navigation?.transition === null) navigation.reload({ info: answers });
+}
+
+async function answers() {
+  while (waiting) await requests;
 }
 
 async function submit(href, body, reset) {
@@ -173,30 +189,34 @@ document.addEventListener("command", ({ command, source }) => {
 // Forward. With no connection, or in a browser that does not have the event, the browser
 // loads the page as usual.
 window.navigation?.addEventListener("navigate", (event) => {
-  const { origin, pathname, search } = new URL(event.destination.url);
-  if (!connected || !event.canIntercept || origin !== url.origin) return;
-  if (event.navigationType === "reload" || event.hashChange) return;
+  const { info, destination, navigationType: type, signal } = event;
+  if (info === answers) {
+    return event.intercept({ focusReset: "manual", scroll: "manual", handler: answers });
+  }
+  const to = new URL(destination.url);
+  if (!connected || !event.canIntercept || to.origin !== url.origin) return;
+  // A script changed the URL with `history`: this is not a visit.
+  if (type === "reload" || event.hashChange || (destination.sameDocument && type !== "traverse")) return;
   if (event.formData || event.downloadRequest !== null) return;
 
-  // After the handler, the browser sets the focus and the scroll position, as for
-  // a new page. A key in a search keeps them.
-  const after = event.info === "key" ? "manual" : "after-transition";
-  const handler = () => visit(event, pathname + search);
-  event.intercept({ focusReset: after, scroll: after, handler });
+  typed?.abort();
+  event.intercept({ handler: () => visit(to, type, signal, { signal }) });
 });
 
-async function visit({ destination, navigationType, signal }, path) {
-  url = new URL(destination.url);
-  const shown = new Promise((resolve) => (visited = (to) => to === path && resolve()));
+// The page on the server goes to the URL. The `signal` tells that a later visit takes its place.
+async function visit(to, type, signal, options) {
+  url = to;
+  const path = to.pathname + to.search;
+  const shown = new Promise((resolve) => (visited = (now) => now === path && resolve()));
   const status = await request(async () => {
     if (!(await page) || signal.aborted) return;
-    const headers = { "aria-live": name() }, options = { headers, redirect: "manual", signal };
-    return (await fetch(url, options).catch(() => ({}))).status;
+    const headers = { "aria-live": name() };
+    return (await fetch(to, { headers, redirect: "manual", ...options }).catch(() => ({}))).status;
   });
-  // The URL is not a page with the same document, or the process went away.
-  if (status !== 204 && !signal.aborted) return load(navigationType);
-  await shown;
   if (signal.aborted) return;
+  // The URL is not a page with the same document, or the process went away.
+  if (status !== 204) return load(type);
+  await shown;
   for (const form of document.forms) if (here(form, "get")) fill(form.elements);
 }
 
@@ -220,11 +240,15 @@ function fill(fields) {
   }
 }
 
-// A form with the method GET is a search: each key changes it, and the URL.
+// A form with the method GET is a search: each key changes it, and the URL. This is not a
+// navigation: it would be the load of a page for a screen reader. While a request is on its
+// way, only the last key waits for it.
 document.addEventListener("input", ({ target: { form } }) => {
   if (!form || !connected || !here(form, "get")) return;
-  const search = new URLSearchParams(new FormData(form));
-  window.navigation?.navigate(`?${search}`, { history: "replace", info: "key" });
+  history.replaceState(history.state, "", `?${new URLSearchParams(new FormData(form))}`);
+  typed?.abort();
+  typed = new AbortController();
+  visit(new URL(location), "replace", typed.signal).catch(reportError);
 });
 
 function patch(html) {
