@@ -23,20 +23,9 @@ defmodule Shop.Layout do
           thead { font-size: .875rem }
           button, input { font: inherit }
           output { font-variant-numeric: tabular-nums }
-          button[aria-busy="true"] { cursor: progress; opacity: .7 }
-          [role="status"] { position: fixed; inset-block-end: 0; background: Canvas }
-          .busy, .connecting { display: none }
-          :root:has(button[aria-busy="true"]) .busy { display: inline }
-          :root:has(aria-live[connecting]) .connecting { display: inline }
         </style>
       </head>
-      <body>
-        <main>{{page}}</main>
-        <p role="status">
-          <span class="busy">Please wait.</span>
-          <span class="connecting">The connection is lost. The page connects again.</span>
-        </p>
-      </body>
+      <body><main>{{page}}</main></body>
     </html>
     """
   end

@@ -83,48 +83,34 @@ reader then never stops.
 
 ## Tell the user to wait
 
-A network can be slow, or go away. The script marks the two cases, and your CSS shows them:
+**A slow network.** You write nothing for this. When the answer to a form needs more than
+1 second, the script tells it to the browser with the
+[Navigation API](https://html.spec.whatwg.org/multipage/nav-history-apis.html#navigation-api).
+The browser can then show that the page loads, and tell it to a screen reader, as for a link.
+Chrome shows its sign in the tab, and the button Stop. Our tests with Firefox and WebKitGTK
+showed no sign.
 
-| The case | The mark |
-| --- | --- |
-| The request of a button needs more than 300 ms | `aria-busy="true"` on the button, until the answer |
-| The page has no connection for more than 2 seconds | The attribute `connecting` on `<aria-live>`, until the page is live again |
+A click with no connection is not lost. The browser connects again by itself, and then the
+click goes to the server.
 
-A fast request and a short loss of the connection have no mark, thus nothing flashes. Put one
-element for the messages in `c:ARIA.Live.document/2`, outside of the page:
+**Long work on the server.** Start the work in a different process, and show it from the state
+of the page. Then each browser shows it, and the page works during that time:
 
 ```elixir
-~HTML"""
-<body>
-  <p role="status">
-    <span class="busy">Please wait.</span>
-    <span class="connecting">The connection is lost. The page connects again.</span>
-  </p>
-  <main>{{page}}</main>
-</body>
-"""
+def render(%{import: :runs} = state) do
+  ~HTML"""
+  <p role="status">The import runs.</p>
+  <progress aria-label="Import" max="100" value="{{state.percent}}"></progress>
+  """
+end
 ```
 
-```css
-.busy, .connecting { display: none }
-:root:has(button[aria-busy="true"]) .busy { display: inline }
-:root:has(aria-live[connecting]) .connecting { display: inline }
+**A region that is not ready.** The attribute `aria-busy` is for the element that changes, for
+example a table that gets its rows: `<table aria-busy="{{state.loads}}">`. Do not write it on
+the button that starts the change, or around a message: a screen reader can hide the content
+of a busy element.
 
-button[aria-busy="true"] { cursor: progress; opacity: .7 }
-```
-
-The element is always there, and only its text comes and goes: a screen reader then reads the
-text. The attribute `aria-busy` alone is not sufficient, because many screen readers tell
-nothing about it.
-
-  * The mark is on the button, and not on the form. A screen reader can hide the content of a
-    busy element, and can ignore a live region in it: the user would not get the result of an
-    `<output>` in the form. Do not put `aria-busy` on a full page for the same reason.
-  * A form needs a button, also when the user sends it with the key Enter: the mark is then on
-    that button.
-  * A click with no connection is not lost. Its button is busy, and the request goes when the
-    page is live again.
-  * Do not disable the button while the user waits: a disabled button loses the focus.
+Do not disable a button while the user waits: a disabled button loses the focus.
 
 ## The focus
 
@@ -192,5 +178,5 @@ The examples of this library pass the checks of axe.
     many laws use.
   * The criterion [Status Messages](https://www.w3.org/TR/WCAG22/#status-messages) asks that a
     screen reader gets the messages about waiting, and about the result of an action.
-  * The attribute [`aria-busy`](https://www.w3.org/TR/wai-aria-1.2/#aria-busy) tells that the page
-    changes an element.
+  * The attribute [`aria-busy`](https://www.w3.org/TR/wai-aria-1.2/#aria-busy) tells that an
+    element changes.

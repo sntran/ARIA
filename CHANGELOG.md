@@ -19,9 +19,8 @@ The first version:
   empty after its work.
 - The browser connects again by itself after a lost connection. The process waits 15 seconds
   for it, thus the state and the typed text stay.
-- The user knows when to wait: the button of a slow request has `aria-busy="true"`, and the
-  element `<aria-live>` has the attribute `connecting` while the connection is lost. The guide
-  "Accessibility" has the CSS and the messages.
+- When the answer to a form needs more than 1 second, the script tells it to the browser with
+  the Navigation API. The browser can then show that the page loads, as for a link.
 - The process of a page stops at once when the user closes the page.
 - A page that did no work for 5 seconds uses less memory. The parts of a long list are
   compressed while the page waits.

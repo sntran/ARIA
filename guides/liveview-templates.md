@@ -75,8 +75,7 @@ nothing, or need a different form:
 | `mount/3`, two times | `c:ARIA.Live.init/1`, one time. There is no `connected?/1` |
 | `phx-submit` | `<form method="post">`, and `c:ARIA.Live.submit/2` |
 | An empty form after `phx-submit`: a new `id`, or a hook | `{:reset, state}` from `c:ARIA.Live.submit/2` |
-| The class `phx-submit-loading` or `phx-click-loading`, and `phx-disable-with` | `aria-busy="true"` on the button of a slow request: see [Accessibility](accessibility.md) |
-| `phx-disconnected`, and the class `phx-client-error` | The attribute `connecting` on `<aria-live>` |
+| The bar at the top while a form is on its way | The browser shows that the page loads: see [Accessibility](accessibility.md) |
 | `phx-click` | A button of a form with a `name` and a `value`, or `<button command="--name">` |
 | `phx-change` of a search | `<form>` with the method GET: each key changes the URL |
 | `JS.show`, `JS.toggle` | `<details>`, `popover`, or `<button command="show-modal">` |

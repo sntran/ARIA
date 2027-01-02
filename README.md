@@ -126,9 +126,8 @@ came. The process waits 15 seconds for the browser: after a short failure of the
 the state, the typed text, and the clicks of that time stay. When the user closes the page,
 the process stops at once.
 
-When a request is slow, its button has `aria-busy="true"`. When the connection is away for
-more than 2 seconds, the element `<aria-live>` has the attribute `connecting`. The guide
-[Accessibility](guides/accessibility.md) shows how to tell the two to each user, with only CSS.
+When the answer to a form needs more than 1 second, the browser can show that the page loads,
+as for a link. The guide [Accessibility](guides/accessibility.md) tells more about waiting.
 
 An idle page needs little memory: its processes hibernate, and the parts of a long list are
 compressed. The events are compressed too, for a browser that can read Zstandard.
